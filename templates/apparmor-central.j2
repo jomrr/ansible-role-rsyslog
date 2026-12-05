@@ -3,7 +3,7 @@
 
 @{run}/log/journal/** r,
 /var/log/ r,
-{% if rsyslog_transport == 'tls' %}
+{% if rsyslog_transport in ['tls', 'loki'] %}
 include <abstractions/ssl_certs>
 "{{ rsyslog_ca_file | default(__rsyslog_ca_bundle, true) }}" r,
 {% if rsyslog_client_cert_file %}

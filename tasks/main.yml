@@ -11,6 +11,39 @@
 - name: Install rsyslog with TLS support
   ansible.builtin.import_tasks: install.yml
 
+- name: Set durability on the distribution's journal input
+  when: ansible_facts.os_family == 'RedHat'
+  become: true
+  become_user: root
+  block:
+    - name: Read the distribution's rsyslog configuration
+      ansible.builtin.slurp:
+        src: /etc/rsyslog.conf
+      register: __rsyslog_main_config
+      no_log: true
+
+    - name: Update the distribution's imjournal load when durability changes
+      vars:
+        __rsyslog_original: "{{ __rsyslog_main_config.content | b64decode }}"
+        __rsyslog_updated: "{{ __rsyslog_original | rsyslog_imjournal_fsync(rsyslog_durable | bool) }}"
+      when: __rsyslog_updated != __rsyslog_original
+      block:
+        - name: Read the current configuration permissions
+          ansible.builtin.stat:
+            path: /etc/rsyslog.conf
+            get_checksum: false
+          register: __rsyslog_main_stat
+
+        - name: Configure synchronous journal state writes
+          ansible.builtin.copy:
+            content: "{{ __rsyslog_updated }}"
+            dest: /etc/rsyslog.conf
+            mode: "{{ __rsyslog_main_stat.stat.mode }}"
+            backup: "{{ rsyslog_backup }}"
+            validate: /usr/sbin/rsyslogd -N1 -f %s
+          no_log: true
+          notify: restart rsyslog
+
 - name: Install the native snippet validation helper
   become: true
   become_user: root

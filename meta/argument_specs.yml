@@ -42,14 +42,16 @@ argument_specs:
         choices:
           - tls
           - tcp
+          - loki
         default: tls
         description:
-          - Send octet-counted RFC 5424 messages over authenticated TLS or plain TCP.
+          - Send octet-counted RFC 5424 over TLS or TCP, or send individual HTTPS requests
+            to the Loki push API.
       rsyslog_port:
         type: int
         description:
-          - Override the destination port. The default is 6514 for TLS and 514 for plain
-            TCP.
+          - Override the destination port. The default is 6514 for TLS, 514 for plain TCP
+            and 3100 for Loki.
       rsyslog_keepalive:
         type: bool
         default: false
@@ -95,8 +97,8 @@ argument_specs:
         type: list
         elements: str
         description:
-          - Accepted receiver certificate identities. Defaults to a list containing rsyslog_server
-            when forwarding is enabled.
+          - Syslog TLS receiver identities, defaulting to a list containing rsyslog_server.
+            Loki checks the hostname in rsyslog_server.
       rsyslog_min_severity:
         type: str
         choices:
@@ -119,6 +121,12 @@ argument_specs:
         description:
           - Skip remote forwarding for journal and file records whose rsyslog programname
             exactly matches a listed name. Matching is case-sensitive.
+      rsyslog_durable:
+        type: bool
+        default: false
+        description:
+          - Use a synchronous disk queue with one worker and a checkpoint per record. Synchronize
+            imjournal state writes to disk.
       rsyslog_queue_max_disk_space:
         type: str
         default: 256m

@@ -245,6 +245,7 @@
   vars:
     rsyslog_server: 127.0.0.1
     rsyslog_transport: tcp
+    rsyslog_durable: true
     rsyslog_keepalive: true
     rsyslog_forward_only: true
     rsyslog_excluded_programs: [loki, excluded.log]
@@ -478,3 +479,124 @@
       register: __rsyslog_excluded_records
       changed_when: false
       failed_when: __rsyslog_excluded_records.rc != 1
+
+- name: Exercise Loki forwarding with the modules supplied by configured repositories
+  hosts: all
+  gather_facts: true
+  vars:
+    rsyslog_server: rsyslog-collector.test
+    rsyslog_transport: loki
+    rsyslog_client_cert_file: /run/rsyslog-client.crt
+    rsyslog_client_key_file: /run/rsyslog-client.key
+    rsyslog_permitted_peers: []
+    __rsyslog_tag: molecule-loki-file-with-an-application-name-longer-than-forty-eight
+    __rsyslog_line: '2020-04-05T01:02:03.012345678-04:00 archived "quote" and \backslash'
+    rsyslog_additional_files:
+      - path: /var/log/molecule-loki-input
+        tag: "{{ __rsyslog_tag }}"
+        timestamp: { format: iso8601 }
+  tasks:
+    - name: Configure Loki with disk-assisted buffering
+      block:
+        - name: Enable the HTTPS forwarding action
+          ansible.builtin.include_role:
+            name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      rescue:
+        - name: Confirm the configured Debian sources lack the HTTP module package
+          ansible.builtin.assert:
+            that:
+              - ansible_facts.os_family == 'Debian'
+              - "'No package matching' in ansible_failed_result.msg"
+              - "'rsyslog-http' in ansible_failed_result.msg"
+        - name: Finish the unavailable-module case
+          ansible.builtin.meta: end_host
+
+    - name: Install the loopback Loki collector
+      become: true
+      become_user: root
+      ansible.builtin.copy:
+        src: "{{ playbook_dir | dirname }}/files/loki_receiver.py"
+        dest: /run/molecule-loki-receiver.py
+        mode: '0644'
+
+    - name: Start the mutual TLS Loki receiver
+      become: true
+      become_user: root
+      ansible.builtin.command: systemd-run --unit=molecule-loki-receiver /usr/bin/python3 /run/molecule-loki-receiver.py
+      register: __rsyslog_loki_service
+      changed_when: __rsyslog_loki_service.rc == 0
+      failed_when: __rsyslog_loki_service.rc != 0
+
+    - name: Flush the disk-assisted configuration
+      ansible.builtin.meta: flush_handlers
+
+    - name: Write a nanosecond event with JSON metacharacters
+      become: true
+      become_user: root
+      ansible.builtin.copy:
+        dest: /var/log/molecule-loki-input
+        content: "{{ __rsyslog_line }}\n"
+        mode: '0644'
+
+    - name: Wait for the disk-assisted Loki action to deliver the file record
+      ansible.builtin.wait_for:
+        path: /run/molecule-loki-file.jsonl
+        search_regex: archived
+        timeout: 120
+
+    - name: Read the received file record
+      ansible.builtin.slurp:
+        src: /run/molecule-loki-file.jsonl
+      register: __rsyslog_loki_file
+
+    - name: Verify the labels, offset, full fraction and original message
+      vars:
+        __rsyslog_labels: { host: "{{ ansible_facts.hostname.split('.')[0] }}", app: "{{ __rsyslog_tag }}", severity: '6' }
+        __rsyslog_stream: "{{ (__rsyslog_loki_file.content | b64decode | from_json).stream }}"
+      ansible.builtin.assert:
+        that:
+          - __rsyslog_stream.stream == __rsyslog_labels
+          - "__rsyslog_stream['values'] == [['1586062923012345678', __rsyslog_line]]"
+
+    - name: Configure Loki with synchronous disk buffering
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        rsyslog_durable: true
+
+    - name: Flush the durable configuration
+      ansible.builtin.meta: flush_handlers
+
+    - name: Write a journal probe for HTTP retries
+      ansible.builtin.command: systemd-cat -p notice -t molecule-loki /bin/echo molecule-loki-journal
+      register: __rsyslog_journal_probe
+      changed_when: __rsyslog_journal_probe.rc == 0
+      failed_when: __rsyslog_journal_probe.rc != 0
+
+    - name: Wait for acknowledgement after throttling and a server error
+      ansible.builtin.wait_for:
+        path: /run/molecule-loki-journal.jsonl
+        search_regex: '"status": 204'
+        timeout: 180
+
+    - name: Read the original journal timestamp
+      ansible.builtin.command: journalctl -t molecule-loki -n 1 -o json
+      register: __rsyslog_journal_record
+      changed_when: false
+      failed_when: __rsyslog_journal_record.rc != 0
+
+    - name: Read the requests received before the acknowledgement
+      ansible.builtin.slurp:
+        src: /run/molecule-loki-journal.jsonl
+      register: __rsyslog_loki_journal
+
+    - name: Verify identical retries and microsecond journal precision
+      vars:
+        __rsyslog_attempts: "{{ (__rsyslog_loki_journal.content | b64decode).splitlines() | map('from_json') | list }}"
+        __rsyslog_entry: "{{ (__rsyslog_journal_record.stdout | from_json) }}"
+      ansible.builtin.assert:
+        that:
+          - __rsyslog_attempts | map(attribute='status') | list == [429, 503, 204]
+          - __rsyslog_attempts[0].stream == __rsyslog_attempts[1].stream == __rsyslog_attempts[2].stream
+          - __rsyslog_attempts[0].stream.stream.severity == '5'
+          - "__rsyslog_attempts[0].stream['values'] == [[__rsyslog_entry.__REALTIME_TIMESTAMP ~ '000', 'molecule-loki-journal']]"

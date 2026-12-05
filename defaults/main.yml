@@ -2,6 +2,10 @@
 # role: rsyslog
 # file: defaults/main.yml
 
+# ------------------------------------------------------------------------------
+# Service and receiver
+# ------------------------------------------------------------------------------
+
 # Back up managed files before replacing their contents.
 rsyslog_backup: true
 
@@ -11,20 +15,28 @@ rsyslog_backup: true
 # Stop processing messages before the distribution's local rules when forwarding.
 rsyslog_forward_only: false
 
+# ------------------------------------------------------------------------------
+# Journal input
+# ------------------------------------------------------------------------------
+
 # Journal input rate-limit window in seconds, with zero disabling the limit.
 rsyslog_imjournal_ratelimit_interval: 600
 
 # Maximum journal records accepted during each rate-limit window.
 rsyslog_imjournal_ratelimit_burst: 20000
 
+# ------------------------------------------------------------------------------
+# Transport and keepalive
+# ------------------------------------------------------------------------------
+
 # Transport used for forwarding to the receiver.
-# Choices: tls, tcp
+# Choices: tls, tcp, loki
 rsyslog_transport: tls
 
 # Destination port, defaulting to the standard port for the selected transport.
-rsyslog_port: "{{ 6514 if rsyslog_transport == 'tls' else 514 }}"
+rsyslog_port: "{{ {'tls': 6514, 'tcp': 514, 'loki': 3100}[rsyslog_transport] }}"
 
-# Enable TCP keepalive on the forwarding socket for either transport.
+# Enable TCP keepalive on the TLS or plain TCP forwarding socket.
 rsyslog_keepalive: false
 
 # Idle seconds before the first keepalive probe, with zero using the kernel default.
@@ -35,6 +47,10 @@ rsyslog_keepalive_interval: 0
 
 # Number of unanswered keepalive probes allowed, with zero using the kernel default.
 rsyslog_keepalive_probes: 0
+
+# ------------------------------------------------------------------------------
+# Certificates and peer authentication
+# ------------------------------------------------------------------------------
 
 # Absolute PEM trust bundle path, with an empty value using the distribution bundle.
 rsyslog_ca_file: ''
@@ -48,6 +64,10 @@ rsyslog_client_key_file: ''
 # Certificate identities accepted from the receiver during TLS authentication.
 rsyslog_permitted_peers: "{{ [rsyslog_server] if __rsyslog_forwarding else [] }}"
 
+# ------------------------------------------------------------------------------
+# Forwarding filters and buffering
+# ------------------------------------------------------------------------------
+
 # Least urgent syslog severity sent to the collector.
 # Choices: emerg, alert, crit, err, warning, notice, info, debug
 rsyslog_min_severity: info
@@ -56,8 +76,15 @@ rsyslog_min_severity: info
 rsyslog_excluded_programs: []
 # rsyslog_excluded_programs: [loki]
 
+# Synchronize each forwarding queue checkpoint and imjournal state write to disk.
+rsyslog_durable: false
+
 # Disk budget for the forwarding action queue in rsyslog size units.
 rsyslog_queue_max_disk_space: 256m
+
+# ------------------------------------------------------------------------------
+# Text file inputs
+# ------------------------------------------------------------------------------
 
 # Platform-specific text log paths or glob patterns selected in inventory.
 rsyslog_platform_files: []

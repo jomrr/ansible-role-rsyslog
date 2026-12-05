@@ -22,8 +22,8 @@ against the system trust store by default.
 - The enabled rsyslog service, its GnuTLS module and the system CA certificates
   on every host.
 - Rate limiting for the active rsyslog journal input.
-- With a receiver configured, a forwarding drop-in, a disk-assisted queue, and
-  any explicitly selected text log inputs.
+- With a receiver configured, a forwarding drop-in, a forwarding queue, and any
+  explicitly selected text log inputs.
 
 ### Not Managed
 
@@ -35,7 +35,7 @@ against the system trust store by default.
 
 - Forwarding uses the packaged include of `/etc/rsyslog.d/*.conf`. AlmaLinux and
   Fedora provide the imjournal input in their main configuration.
-- Both transports use RFC 5424 messages with octet-counted framing. Configure
+- TLS and plain TCP use RFC 5424 messages with octet-counted framing. Configure
   plain TCP receivers for RFC 6587 octet counting. When the sender trusts only
   the root CA, the TLS receiver must present its leaf certificate followed by
   every required intermediate.
@@ -43,6 +43,11 @@ against the system trust store by default.
   key on the sender. Allow rsyslog to read the files and restrict key access to
   its service identity and administrators. Configure the receiver to require
   client certificates and authorize the intended senders.
+- Loki forwarding requires rsyslog 8.2604.0 or later with omhttp for HTTP 429
+  handling. Fedora, AlmaLinux and openSUSE include the module in rsyslog. On
+  Debian and Ubuntu the role installs rsyslog-http from configured sources if
+  the module is missing. The standard Debian 13 and Ubuntu 26.04 repositories do
+  not supply it. Provide a compatible package source before enabling Loki there.
 
 ## Dependencies
 
@@ -122,7 +127,8 @@ rsyslog_imjournal_ratelimit_burst: 20000
 
 Type: `str`. Required: `false`.
 
-Send octet-counted RFC 5424 messages over authenticated TLS or plain TCP.
+Send octet-counted RFC 5424 over TLS or TCP, or send individual HTTPS requests
+to the Loki push API.
 
 Default:
 
@@ -134,8 +140,8 @@ rsyslog_transport: tls
 
 Type: `int`. Required: `false`.
 
-Override the destination port. The default is 6514 for TLS and 514 for plain
-TCP.
+Override the destination port. The default is 6514 for TLS, 514 for plain TCP
+and 3100 for Loki.
 
 ### `rsyslog_keepalive`
 
@@ -231,8 +237,8 @@ rsyslog_client_key_file: ''
 
 Type: `list`. Required: `false`.
 
-Accepted receiver certificate identities. Defaults to a list containing
-rsyslog_server when forwarding is enabled.
+Syslog TLS receiver identities, defaulting to a list containing rsyslog_server.
+Loki checks the hostname in rsyslog_server.
 
 ### `rsyslog_min_severity`
 
@@ -258,6 +264,19 @@ Default:
 
 ```yaml
 rsyslog_excluded_programs: []
+```
+
+### `rsyslog_durable`
+
+Type: `bool`. Required: `false`.
+
+Use a synchronous disk queue with one worker and a checkpoint per record.
+Synchronize imjournal state writes to disk.
+
+Default:
+
+```yaml
+rsyslog_durable: false
 ```
 
 ### `rsyslog_queue_max_disk_space`
@@ -310,6 +329,7 @@ rsyslog_additional_files: []
 
 ## Managed Files
 
+- `/etc/rsyslog.conf`
 - `/etc/rsyslog.d/00-imjournal.conf`
 - `/etc/rsyslog.d/01-central.conf`
 - `/etc/rsyslog.d/central-timezones.json`
@@ -337,6 +357,28 @@ place.
 
 ## Operational Notes
 
+- The Loki transport posts one JSON record per HTTPS request to
+  /loki/api/v1/push. It verifies the receiver certificate against
+  rsyslog_ca_file or the distribution bundle and checks the hostname against
+  rsyslog_server. Client certificates are optional. Each stream uses the short
+  host name, full app name and numeric severity. Its decimal timestamp is Unix
+  epoch nanoseconds, using the parsed file event time or timereported,
+  preserving up to nine fractional digits.
+- Loki uses batch="off" because omhttp can replay only the last record of a
+  failed batch (rsyslog issue 2420). Transport errors, HTTP 429 and server
+  errors suspend the action and are retried indefinitely in queue order.
+  Redirects and other client errors are permanent. A lost HTTP acknowledgement
+  can result in duplicate delivery.
+- Drain forwarding queues before switching between syslog and Loki. Loki uses
+  one separate spool named forward-loki. The forward and forward-event spools
+  belong to omfwd. Pending messages are not migrated between transports.
+- Set rsyslog_durable to true to use a disk queue with one worker, synchronous
+  writes and a checkpoint for each record. This trades throughput for crash
+  resilience. It also synchronizes imjournal state-file writes at the configured
+  persistence interval. On Red Hat the role sets FSync on the distribution's
+  imjournal load in /etc/rsyslog.conf and restores the original setting when
+  disabled. The default queue is memory-backed with disk assistance. Both modes
+  use rsyslog_queue_max_disk_space per queue.
 - TCP keepalive is off by default. With 60 seconds of idle time, a 15-second
   interval and 4 unanswered probes, Linux can detect an unreachable peer on an
   idle forwarding connection in about 2 minutes. Subsequent delivery uses
@@ -395,10 +437,10 @@ place.
   update. During the repeated autumn hour the earlier instant is used.
   Nonexistent local times, invalid dates, missing fields and unconfigured inputs
   use the imfile read time. RFC 5424 carries up to six fractional digits.
-- Enabling or removing the last timestamp parser switches the forwarding spool.
-  Pending records drain with their original header format. During a switch with
-  a backlog, both spools can use disk space up to rsyslog_queue_max_disk_space
-  each.
+- With TLS or TCP, enabling or removing the last timestamp parser switches the
+  forwarding spool. Pending records drain with their original header format.
+  During a switch with a backlog, both spools can use disk space up to
+  rsyslog_queue_max_disk_space each.
 - Select newline-delimited text files readable by the service. SELinux may deny
   reads by syslogd_t for nonstandard paths or labels. Check recent audit denials
   on the sender with `ausearch -m avc -ts recent | grep rsyslog`.
@@ -446,6 +488,19 @@ place.
       rsyslog_keepalive_probes: 4
 ```
 
+### Send journal records to the Loki HTTPS push endpoint
+
+```yaml
+---
+- name: Forward to Loki with synchronous disk buffering
+  hosts: all
+  roles:
+    - role: jomrr.rsyslog
+      rsyslog_server: loki.example.org
+      rsyslog_transport: loki
+      rsyslog_durable: true
+```
+
 ### Use the journal as the local record and buffer remote delivery
 
 ```yaml
@@ -490,6 +545,8 @@ place.
 - [Journal input](https://docs.rsyslog.com/doc/configuration/modules/imjournal.html)
 - [Text file input](https://docs.rsyslog.com/doc/configuration/modules/imfile.html)
 - [Remote forwarding](https://docs.rsyslog.com/doc/configuration/modules/omfwd.html)
+- [HTTP output](https://docs.rsyslog.com/doc/configuration/modules/omhttp.html)
+- [Batch retry behavior](https://github.com/rsyslog/rsyslog/issues/2420)
 - [Syslog over TCP](https://www.rfc-editor.org/rfc/rfc6587.html)
 
 ## Author

@@ -9,15 +9,24 @@ module(load="imjournal" StateFile="{{ __rsyslog_state_directory }}/imjournal.sta
 {% if __rsyslog_custom_burst %}
        Ratelimit.Burst="{{ rsyslog_imjournal_ratelimit_burst | int }}"
 {% endif %}
+{% if rsyslog_durable | bool %}
+       FSync="on"
+{% endif %}
        PersistStateInterval="100")
 {% endif %}
 {% if __rsyslog_file_inputs %}
 module(load="imfile" statefile.directory="{{ __rsyslog_state_directory }}")
 {% endif %}
+{% if __rsyslog_timestamp_inputs or rsyslog_transport == 'loki' %}
+template(name="central_original_time" type="string" string="%timereported:::date-rfc3339%")
+{% endif %}
 {% if __rsyslog_timestamp_inputs %}
 {% include '_event_time.j2' %}
 {% endif %}
 
+{% if rsyslog_transport == 'loki' %}
+{% include '_loki.j2' %}
+{% else %}
 template(name="central_protocol" type="string"
          string="<%PRI%>1 %$!central_timestamp% %HOSTNAME% %APP-NAME% %PROCID% %MSGID% %STRUCTURED-DATA% %msg%\n")
 
@@ -40,22 +49,22 @@ ruleset(name="central_send_{{ 'event' if event_time else 'original' }}") {
            StreamDriver.KeyFile="{{ rsyslog_client_key_file }}"
 {% endif %}
 {% endif %}
-           action.resumeRetryCount="-1" queue.type="LinkedList" queue.filename="{{ 'forward-event' if event_time else 'forward' }}"
-           queue.spoolDirectory="{{ __rsyslog_state_directory }}"
-           queue.maxDiskSpace="{{ rsyslog_queue_max_disk_space }}" queue.saveOnShutdown="on")
+{% set queue_filename = 'forward-event' if event_time else 'forward' %}
+{% include '_queue.j2' %}
 }
 
 {% endfor %}
+{% endif %}
 ruleset(name="central_forward") {
     if prifilt("*.{{ rsyslog_min_severity }}")
 {% if rsyslog_excluded_programs %}
        and not ($programname == {{ rsyslog_excluded_programs | to_json(ensure_ascii=false) | replace('$', '\\$') }})
 {% endif %}
     then {
-{% if __rsyslog_timestamp_inputs %}
+{% if rsyslog_transport == 'loki' or __rsyslog_timestamp_inputs %}
         if $.event_time == "" then set $!central_timestamp = exec_template("central_original_time");
         else set $!central_timestamp = $.event_time;
-        call central_send_event
+        call central_send_{{ 'loki' if rsyslog_transport == 'loki' else 'event' }}
 {% else %}
         call central_send_original
 {% endif %}

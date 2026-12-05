@@ -31,20 +31,27 @@
           - 0 <= rsyslog_keepalive_probes | int <= 127
         fail_msg: Supply keepalive times from 0 to 32767 seconds and a probe count from 0 to 127. Zero uses the corresponding kernel default.
         quiet: true
-      when: rsyslog_keepalive | bool
+      when: rsyslog_transport in ['tls', 'tcp'] and rsyslog_keepalive | bool
 
-    - name: assert | Check the TLS identity and certificate paths
+    - name: assert | Check TLS syslog peer identities
       ansible.builtin.assert:
         that:
           - rsyslog_permitted_peers | length > 0
           - rsyslog_permitted_peers | reject('match', '^(\*\.)?[A-Za-z0-9:][A-Za-z0-9.:-]*\Z') | list | length == 0
+        fail_msg: Supply permitted syslog receiver certificate names.
+        quiet: true
+      when: rsyslog_transport == 'tls'
+
+    - name: assert | Check certificate paths
+      ansible.builtin.assert:
+        that:
           - (rsyslog_client_cert_file == '') == (rsyslog_client_key_file == '')
           - >-
             [rsyslog_ca_file, rsyslog_client_cert_file, rsyslog_client_key_file]
             | reject('equalto', '') | reject('match', '^/[-A-Za-z0-9_./+]+\Z') | list | length == 0
-        fail_msg: Supply permitted certificate names and absolute PEM paths. Mutual TLS requires both the client certificate and its key.
+        fail_msg: Supply absolute PEM paths. Mutual TLS requires both the client certificate and its key.
         quiet: true
-      when: rsyslog_transport == 'tls'
+      when: rsyslog_transport in ['tls', 'loki']
 
     - name: assert | Check text log paths, tags and facilities
       ansible.builtin.assert:

@@ -1,0 +1,32 @@
+module(load="omhttp")
+
+template(name="central_loki" type="list") {
+    constant(value="{\"streams\":[{\"stream\":{\"host\":\"")
+    property(name="hostname" field.delimiter="46" field.number="1" format="json")
+    constant(value="\",\"app\":\"")
+    property(name="app-name" format="json")
+    constant(value="\",\"severity\":\"")
+    property(name="syslogseverity")
+    constant(value="\"},\"values\":[[\"")
+    property(name="$!central_ns")
+    constant(value="\",\"")
+    property(name="msg" format="json")
+    constant(value="\"]]}]}")
+}
+
+ruleset(name="central_send_loki") {
+    set $.seconds = parse_time($!central_timestamp);
+    set $.fraction = re_extract($!central_timestamp, '[.]([0-9]{1,9})', 0, 1, "");
+    # Prefix a decimal 1 so cnum does not interpret leading zeroes as octal.
+    set $.nanos = cnum("1" & substring($.fraction & "000000000", 0, 9)) - 1000000000;
+    set $!central_ns = $.seconds * 1000000000 + $.nanos;
+    action(type="omhttp" server="{{ '[' ~ rsyslog_server ~ ']' if ':' in rsyslog_server else rsyslog_server }}:{{ rsyslog_port }}"
+           useHttps="on" restpath="loki/api/v1/push" httpcontenttype="application/json"
+           tls.cacert="{{ rsyslog_ca_file | default(__rsyslog_ca_bundle, true) }}"
+{% if rsyslog_client_cert_file %}
+           tls.mycert="{{ rsyslog_client_cert_file }}" tls.myprivkey="{{ rsyslog_client_key_file }}"
+{% endif %}
+           template="central_loki" batch="off" queue.dequeueBatchSize="1"
+{% set queue_filename = 'forward-loki' %}
+{% include '_queue.j2' %}
+}

@@ -12,3 +12,39 @@
       - ca-certificates
     state: present
     policy_rc_d: "{{ __rsyslog_policy_rc_d | default(omit) }}"
+
+- name: install | Provide the Loki HTTP output module
+  when: __rsyslog_forwarding and rsyslog_transport == 'loki'
+  block:
+    - name: install | Locate the HTTP module in Debian's library directories
+      ansible.builtin.find:
+        paths: /usr/lib
+        patterns: omhttp.so
+        recurse: true
+        depth: 3
+        file_type: any
+        limit: 1
+      register: __rsyslog_http_module
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: install | Install the separate Debian HTTP output package
+      become: true
+      become_user: root
+      ansible.builtin.apt:
+        name: rsyslog-http
+        state: present
+        policy_rc_d: "{{ __rsyslog_policy_rc_d }}"
+      when: ansible_facts.os_family == 'Debian' and __rsyslog_http_module.matched == 0
+
+    - name: install | Read the installed rsyslog version
+      ansible.builtin.command: /usr/sbin/rsyslogd -v
+      register: __rsyslog_version
+      failed_when: __rsyslog_version.rc != 0
+      changed_when: false
+      check_mode: false
+
+    - name: install | Require HTTP throttling retries for Loki
+      ansible.builtin.assert:
+        that: __rsyslog_version.stdout.split()[1] is version('8.2604.0', '>=')
+        fail_msg: Loki forwarding requires rsyslog 8.2604.0 or later with omhttp for HTTP 429 retries.
+        quiet: true
