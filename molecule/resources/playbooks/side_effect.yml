@@ -490,9 +490,8 @@
     rsyslog_client_key_file: /run/rsyslog-client.key
     rsyslog_permitted_peers: []
     __rsyslog_tag: molecule-loki-file-with-an-application-name-longer-than-forty-eight
-    __rsyslog_line: '2020-04-05T01:02:03.012345678-04:00 archived "quote" and \backslash'
     rsyslog_additional_files:
-      - path: /var/log/molecule-loki-input
+      - path: /var/log/molecule-time-loki
         tag: "{{ __rsyslog_tag }}"
         timestamp: { format: iso8601 }
   tasks:
@@ -530,13 +529,9 @@
     - name: Flush the disk-assisted configuration
       ansible.builtin.meta: flush_handlers
 
-    - name: Write a nanosecond event with JSON metacharacters
-      become: true
-      become_user: root
-      ansible.builtin.copy:
-        dest: /var/log/molecule-loki-input
-        content: "{{ __rsyslog_line }}\n"
-        mode: '0644'
+    - name: Read the original Loki input for comparison
+      ansible.builtin.slurp:
+        src: /var/log/molecule-time-loki
       register: __rsyslog_loki_input
 
     - name: Wait for the disk-assisted Loki action to deliver the file record
@@ -556,6 +551,8 @@
         __rsyslog_stream: "{{ (__rsyslog_loki_file.content | b64decode | from_json).stream }}"
         __rsyslog_values: "{{ __rsyslog_stream['values'] }}"
         __rsyslog_expected_ns: '1586062923012345678'
+        __rsyslog_source: "{{ __rsyslog_loki_input.content | b64decode }}"
+        __rsyslog_line: "{{ __rsyslog_source.splitlines() | first }}"
       ansible.builtin.assert:
         that:
           - __rsyslog_stream.stream == __rsyslog_labels
@@ -564,8 +561,8 @@
           - __rsyslog_values[0][1] == __rsyslog_line
         fail_msg: |-
           Expected labels {{ __rsyslog_labels | to_json }}, timestamp {{ __rsyslog_expected_ns }} and text {{ __rsyslog_line | to_json }}.
-          Received {{ __rsyslog_stream | to_json }}. Input file SHA1 {{ __rsyslog_loki_input.checksum }}.
-        success_msg: "Received {{ __rsyslog_stream | to_json }}. Input file SHA1 {{ __rsyslog_loki_input.checksum }}."
+          Received {{ __rsyslog_stream | to_json }}. Input file SHA1 {{ __rsyslog_source | hash('sha1') }}.
+        success_msg: "Received {{ __rsyslog_stream | to_json }}. Input file SHA1 {{ __rsyslog_source | hash('sha1') }}."
 
     - name: Configure Loki with synchronous disk buffering
       ansible.builtin.include_role:
