@@ -1,6 +1,7 @@
            action.resumeRetryCount="-1" queue.type="{{ 'Disk' if rsyslog_durable | bool else 'LinkedList' }}" queue.filename="{{ queue_filename }}"
 {% if rsyslog_durable | bool %}
+           queue.size="2147483647"
            queue.syncQueueFiles="on" queue.checkpointInterval="1" queue.workerThreads="1"
 {% endif %}
            queue.spoolDirectory="{{ __rsyslog_state_directory }}"
-           queue.maxDiskSpace="{{ rsyslog_queue_max_disk_space }}"{{ '' if rsyslog_durable | bool else ' queue.saveOnShutdown="on"' }})
+           queue.maxDiskSpace="{{ rsyslog_queue_max_disk_space }}"{{ '' if rsyslog_durable | bool else ' queue.saveOnShutdown="on"' }}

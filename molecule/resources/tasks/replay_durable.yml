@@ -1,0 +1,93 @@
+---
+# role: rsyslog
+# file: molecule/resources/tasks/replay_durable.yml
+
+- name: Stop the receiver before activating its durable action
+  ansible.builtin.systemd_service:
+    name: "{{ __rsyslog_receiver }}"
+    state: stopped
+
+- name: Configure a durable forwarding queue
+  ansible.builtin.include_role:
+    name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+  vars:
+    rsyslog_durable: true
+
+- name: Activate the durable sender while the receiver is offline
+  ansible.builtin.meta: flush_handlers
+
+- name: Write 5000 numbered messages through one journal stream
+  ansible.builtin.command:
+    argv:
+      - systemd-cat
+      - -t
+      - "molecule-replay-{{ rsyslog_transport }}"
+      - /usr/bin/seq
+      - -f
+      - "molecule-replay-{{ rsyslog_transport }}-%04g"
+      - '1'
+      - '5000'
+  register: __rsyslog_producer
+  changed_when: __rsyslog_producer.rc == 0
+  failed_when: __rsyslog_producer.rc != 0
+
+- name: Wait until the last numbered message is on disk at the sender
+  ansible.builtin.command:
+    argv:
+      - find
+      - "{{ __rsyslog_state_directory }}"
+      - -type
+      - f
+      - -name
+      - "{{ 'forward-loki' if rsyslog_transport == 'loki' else 'forward' }}.[0-9]*"
+      - -exec
+      - grep
+      - -al
+      # Keep the literal marker out of the audit record for this command.
+      - "molecule-replay-{{ rsyslog_transport }}-500[0]"
+      - '{}'
+      - '+'
+  register: __rsyslog_spool
+  changed_when: false
+  failed_when: __rsyslog_spool.rc not in [0, 1]
+  until: __rsyslog_spool.stdout | length > 0
+  retries: 90
+  delay: 2
+
+- name: Restart the sender with the receiver still offline
+  ansible.builtin.systemd_service:
+    name: rsyslog.service
+    state: restarted
+
+- name: Add an end marker after reopening the saved queue
+  ansible.builtin.command:
+    cmd: "systemd-cat -t molecule-replay-{{ rsyslog_transport }} /bin/echo molecule-replay-{{ rsyslog_transport }}-end"
+  register: __rsyslog_barrier
+  changed_when: __rsyslog_barrier.rc == 0
+  failed_when: __rsyslog_barrier.rc != 0
+
+- name: Start the receiver and drain the saved queue
+  ansible.builtin.systemd_service:
+    name: "{{ __rsyslog_receiver }}"
+    state: started
+
+- name: Wait until the receiver gets the end marker
+  ansible.builtin.wait_for:
+    path: "{{ __rsyslog_capture }}"
+    search_regex: "{{ __rsyslog_entry_pattern | format('end') }}"
+    timeout: 300
+
+- name: Read the messages recorded by the receiver
+  ansible.builtin.slurp:
+    src: "{{ __rsyslog_capture }}"
+  register: __rsyslog_received
+
+- name: Verify all 5000 records arrived exactly once in producer order
+  vars:
+    __rsyslog_numbers: >-
+      {{ __rsyslog_received.content | b64decode | regex_findall(__rsyslog_entry_pattern | format('([0-9]{4})')) | map('int') | list }}
+  ansible.builtin.assert:
+    that:
+      - __rsyslog_numbers == range(1, 5001) | list
+    fail_msg: "{{ rsyslog_transport }} returned {{ __rsyslog_numbers | length }} numbered entries. Expected 1 through 5000 in order."
+    quiet: true

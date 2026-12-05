@@ -1,0 +1,39 @@
+---
+# role: rsyslog
+# file: molecule/resources/tasks/compare_forwarding.yml
+
+- name: Compare legacy forwarding bytes with the reference from 2da4399
+  vars:
+    __rsyslog_role_dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    __rsyslog_reference: "{{ __rsyslog_role_dir }}/molecule/resources/files/central-{{ __rsyslog_protocol }}-2da4399.conf"
+    __rsyslog_fixture_vars:
+      ansible_managed: Ansible managed
+      ansible_facts: { os_family: RedHat }
+      template_destpath: /etc/rsyslog.d/01-central.conf
+      __rsyslog_state_directory: /var/lib/rsyslog/central
+      __rsyslog_file_inputs: [{ path: /var/log/example.log }]
+      __rsyslog_timestamp_inputs: []
+      __rsyslog_ca_bundle: /etc/pki/tls/certs/ca-bundle.crt
+      rsyslog_server: collector.example.test
+      rsyslog_transport: "{{ __rsyslog_protocol }}"
+      rsyslog_port: "{{ 6514 if __rsyslog_protocol == 'tls' else 514 }}"
+      rsyslog_permitted_peers: [collector.example.test]
+      rsyslog_keepalive: false
+      rsyslog_min_severity: info
+      rsyslog_ca_file: ''
+      rsyslog_client_cert_file: ''
+      rsyslog_queue_max_disk_space: 256m
+      rsyslog_forward_only: false
+      rsyslog_durable: false
+      rsyslog_excluded_programs: []
+    __rsyslog_rendered: >-
+      {{ lookup('ansible.builtin.template', __rsyslog_role_dir ~ '/templates/central.conf.j2',
+                template_vars=__rsyslog_fixture_vars, trim_blocks=true) }}
+  ansible.builtin.assert:
+    that:
+      - __rsyslog_rendered == lookup('ansible.builtin.file', __rsyslog_reference, rstrip=false)
+    fail_msg: "The {{ __rsyslog_protocol }} configuration differs from 2da4399."
+    quiet: true
+  loop: [tls, tcp]
+  loop_control:
+    loop_var: __rsyslog_protocol

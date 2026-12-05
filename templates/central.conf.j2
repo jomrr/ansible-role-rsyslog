@@ -25,7 +25,7 @@ template(name="central_original_time" type="string" string="%timereported:::date
 {% endif %}
 
 {% if rsyslog_transport == 'loki' %}
-{% include '_loki.j2' %}
+{% include '_loki.j2' +%}
 {% else %}
 template(name="central_protocol" type="string"
          string="<%PRI%>1 %$!central_timestamp% %HOSTNAME% %APP-NAME% %PROCID% %MSGID% %STRUCTURED-DATA% %msg%\n")
@@ -50,7 +50,7 @@ ruleset(name="central_send_{{ 'event' if event_time else 'original' }}") {
 {% endif %}
 {% endif %}
 {% set queue_filename = 'forward-event' if event_time else 'forward' %}
-{% include '_queue.j2' %}
+{% include '_queue.j2' %})
 }
 
 {% endfor %}

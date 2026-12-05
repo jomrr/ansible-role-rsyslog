@@ -28,5 +28,6 @@ ruleset(name="central_send_loki") {
 {% endif %}
            template="central_loki" batch="off" queue.dequeueBatchSize="1"
 {% set queue_filename = 'forward-loki' %}
-{% include '_queue.j2' %}
+{% include '_queue.j2' +%}
+)
 }
