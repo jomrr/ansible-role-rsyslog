@@ -537,6 +537,7 @@
         dest: /var/log/molecule-loki-input
         content: "{{ __rsyslog_line }}\n"
         mode: '0644'
+      register: __rsyslog_loki_input
 
     - name: Wait for the disk-assisted Loki action to deliver the file record
       ansible.builtin.wait_for:
@@ -553,10 +554,18 @@
       vars:
         __rsyslog_labels: { host: "{{ ansible_facts.hostname.split('.')[0] }}", app: "{{ __rsyslog_tag }}", severity: '6' }
         __rsyslog_stream: "{{ (__rsyslog_loki_file.content | b64decode | from_json).stream }}"
+        __rsyslog_values: "{{ __rsyslog_stream['values'] }}"
+        __rsyslog_expected_ns: '1586062923012345678'
       ansible.builtin.assert:
         that:
           - __rsyslog_stream.stream == __rsyslog_labels
-          - "__rsyslog_stream['values'] == [['1586062923012345678', __rsyslog_line]]"
+          - __rsyslog_values | length == 1 and __rsyslog_values[0] | length == 2
+          - __rsyslog_values[0][0] == __rsyslog_expected_ns
+          - __rsyslog_values[0][1] == __rsyslog_line
+        fail_msg: |-
+          Expected labels {{ __rsyslog_labels | to_json }}, timestamp {{ __rsyslog_expected_ns }} and text {{ __rsyslog_line | to_json }}.
+          Received {{ __rsyslog_stream | to_json }}. Input file SHA1 {{ __rsyslog_loki_input.checksum }}.
+        success_msg: "Received {{ __rsyslog_stream | to_json }}. Input file SHA1 {{ __rsyslog_loki_input.checksum }}."
 
     - name: Configure Loki with synchronous disk buffering
       ansible.builtin.include_role:
