@@ -2,11 +2,11 @@
 # role: rsyslog
 # file: molecule/resources/tasks/backpressure.yml
 
-- name: Create the file before starting its reader
+- name: Create the file with a record for the original persistent checkpoint
   become: true
   become_user: root
   ansible.builtin.copy:
-    content: "ready\n"
+    content: "baseline\n"
     dest: /var/log/molecule-pressure.log
     mode: '0644'
 
@@ -16,6 +16,62 @@
 
 - name: Activate synchronous forwarding
   ansible.builtin.meta: flush_handlers
+
+- name: Wait for delivery before switching to the previous release's directory
+  ansible.builtin.wait_for:
+    path: /run/molecule-pressure-file.jsonl
+    search_regex: '"baseline"'
+    timeout: 45
+
+- name: Reproduce the previous imfile directory for the upgrade
+  become: true
+  become_user: root
+  ansible.builtin.replace:
+    path: /etc/rsyslog.d/01-central.conf
+    regexp: '^module\(load="imfile" statefile.directory="{{ __rsyslog_state_directory | regex_escape }}"\)$'
+    replace: 'module(load="imfile" statefile.directory="{{ rsyslog_imjournal_state_file | dirname }}")'
+  register: __rsyslog_previous_imfile
+  failed_when: not __rsyslog_previous_imfile.changed
+
+- name: Start the file reader with the previous configuration
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: rsyslog.service
+    state: restarted
+
+- name: Append the marker beyond the original persistent checkpoint
+  become: true
+  become_user: root
+  ansible.builtin.command:
+    argv: [tee, -a, /var/log/molecule-pressure.log]
+    stdin: before-upgrade
+  register: __rsyslog_upgrade_marker
+  changed_when: __rsyslog_upgrade_marker.rc == 0
+  failed_when: __rsyslog_upgrade_marker.rc != 0
+
+- name: Wait for delivery from the previous configuration
+  ansible.builtin.wait_for:
+    path: /run/molecule-pressure-file.jsonl
+    search_regex: '"before-upgrade"'
+    timeout: 45
+
+- name: Upgrade the sender with its file reader active
+  ansible.builtin.include_role:
+    name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+- name: Activate the upgraded sender
+  ansible.builtin.meta: flush_handlers
+
+- name: Append the marker that must survive the offline restart
+  become: true
+  become_user: root
+  ansible.builtin.command:
+    argv: [tee, -a, /var/log/molecule-pressure.log]
+    stdin: ready
+  register: __rsyslog_file_marker
+  changed_when: __rsyslog_file_marker.rc == 0
+  failed_when: __rsyslog_file_marker.rc != 0
 
 - name: Send a journal marker after the journal reader is configured
   ansible.builtin.command: systemd-cat -t molecule-pressure-journal /bin/echo ready
@@ -32,11 +88,13 @@
   loop_control:
     loop_var: __rsyslog_source
 
-- name: Record the spool directory modification time before the outage
-  ansible.builtin.command: stat -c %y {{ __rsyslog_state_directory }}
+- name: Record existing forwarding spool files before the outage
+  become: true
+  become_user: root
+  ansible.builtin.find:
+    paths: "{{ __rsyslog_state_directory }}"
+    patterns: "forward*"
   register: __rsyslog_spool_before
-  changed_when: false
-  failed_when: __rsyslog_spool_before.rc != 0
 
 - name: Take the Loki receiver offline
   become: true
@@ -59,55 +117,10 @@
   changed_when: __rsyslog_file_write.rc == 0
   failed_when: __rsyslog_file_write.rc != 0
 
-- name: Identify the backlogged sender before requesting its stop
-  ansible.builtin.systemd_service:
-    name: rsyslog.service
-    state: started
-  check_mode: true
-  register: __rsyslog_outage_invocation
-  failed_when: __rsyslog_outage_invocation.status.InvocationID | length != 32
-
-- name: Wait until the offline receiver has suspended this sender's HTTP action
-  ansible.builtin.command:
-    argv:
-      - journalctl
-      - --boot
-      - --output=json
-      - --lines=1
-      - --no-pager
-      - "--grep=omhttp.*suspend|suspend.*omhttp"
-      - "_SYSTEMD_INVOCATION_ID={{ __rsyslog_outage_invocation.status.InvocationID }}"
-  register: __rsyslog_suspended
-  changed_when: false
-  failed_when: __rsyslog_suspended.rc not in [0, 1]
-  until: __rsyslog_suspended.rc == 0 and __rsyslog_suspended.stdout != ''
-  retries: 45
-  delay: 1
-
-- name: Stop the sender while the receiver is offline
-  become: true
-  become_user: root
-  ansible.builtin.systemd_service:
-    name: rsyslog.service
-    state: stopped
-
-- name: Require systemd's successful deactivation event for this invocation
-  ansible.builtin.command:
-    argv:
-      - journalctl
-      - --boot
-      - --output=json
-      - --no-pager
-      - _PID=1
-      - UNIT=rsyslog.service
-      - "INVOCATION_ID={{ __rsyslog_outage_invocation.status.InvocationID }}"
-      - MESSAGE_ID=7ad2d189f7e94e70a38c781354912448
-  register: __rsyslog_clean_stop
-  changed_when: false
-  failed_when: __rsyslog_clean_stop.rc != 0
-  until: __rsyslog_clean_stop.stdout != ''
-  retries: 5
-  delay: 1
+- name: Measure the stop while the Loki action is suspended
+  ansible.builtin.import_tasks: stop_backlogged.yml
+  vars:
+    __rsyslog_output: omhttp
 
 - name: Start the sender again while both sources are backlogged
   become: true
@@ -136,6 +149,17 @@
   retries: 45
   delay: 1
 
+- name: Locate the restarted file reader's checkpoint in persistent storage
+  become: true
+  become_user: root
+  ansible.builtin.find:
+    paths: "{{ __rsyslog_state_directory }}"
+    patterns: "imfile-state:*"
+    contains: 'molecule-pressure[.]log"'
+    read_whole_file: true
+  register: __rsyslog_file_position
+  failed_when: __rsyslog_file_position.matched == 0
+
 - name: Rotate the open file while the receiver is offline
   become: true
   become_user: root
@@ -162,11 +186,16 @@
   changed_when: __rsyslog_pressure_end.rc == 0
   failed_when: __rsyslog_pressure_end.rc != 0
 
-- name: Check that the outage created no directory entry in the forwarding spool
-  ansible.builtin.command: stat -c %y {{ __rsyslog_state_directory }}
+- name: Check that the outage left forwarding spool files untouched
+  become: true
+  become_user: root
+  ansible.builtin.find:
+    paths: "{{ __rsyslog_state_directory }}"
+    patterns: "forward*"
   register: __rsyslog_spool_after
-  changed_when: false
-  failed_when: __rsyslog_spool_after.rc != 0 or __rsyslog_spool_after.stdout != __rsyslog_spool_before.stdout
+  failed_when: >-
+    __rsyslog_spool_after.files | items2dict(key_name='path', value_name='mtime') !=
+    __rsyslog_spool_before.files | items2dict(key_name='path', value_name='mtime')
 
 - name: Restore the receiver
   become: true

@@ -1,0 +1,62 @@
+---
+# role: rsyslog
+# file: molecule/resources/tasks/stop_backlogged.yml
+
+- name: Identify the backlogged sender before requesting its stop
+  ansible.builtin.systemd_service:
+    name: rsyslog.service
+    state: started
+  check_mode: true
+  register: __rsyslog_outage_invocation
+  failed_when: __rsyslog_outage_invocation.status.InvocationID | length != 32
+
+- name: Wait until the offline receiver has suspended this sender's forwarding action
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - --boot
+      - --output=json
+      - --lines=1
+      - --no-pager
+      - "--grep={{ __rsyslog_output }}.*suspend|suspend.*{{ __rsyslog_output }}"
+      - "_SYSTEMD_INVOCATION_ID={{ __rsyslog_outage_invocation.status.InvocationID }}"
+  register: __rsyslog_suspended
+  changed_when: false
+  failed_when: __rsyslog_suspended.rc not in [0, 1]
+  until: __rsyslog_suspended.rc == 0 and __rsyslog_suspended.stdout != ''
+  retries: 45
+  delay: 1
+
+- name: Stop the sender while the receiver is offline
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: rsyslog.service
+    state: stopped
+
+- name: Read systemd's stopping and successful deactivation events for this invocation
+  vars:
+    __rsyslog_stop_events: [de5b426a63be47a7b6ac3eaac82e2f6f, 7ad2d189f7e94e70a38c781354912448]
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - --boot
+      - --output=json
+      - --no-pager
+      - _PID=1
+      - UNIT=rsyslog.service
+      - "INVOCATION_ID={{ __rsyslog_outage_invocation.status.InvocationID }}"
+      - "MESSAGE_ID={{ __rsyslog_stop_events[0] }}"
+      - "MESSAGE_ID={{ __rsyslog_stop_events[1] }}"
+  register: __rsyslog_clean_stop
+  changed_when: false
+  failed_when: __rsyslog_clean_stop.rc != 0
+  until: __rsyslog_clean_stop.stdout_lines | map('from_json') | map(attribute='MESSAGE_ID') | list == __rsyslog_stop_events
+  retries: 5
+  delay: 1
+
+- name: Report the offline stop duration on the sender's monotonic clock
+  vars:
+    __rsyslog_stop_us: "{{ __rsyslog_clean_stop.stdout_lines | map('from_json') | map(attribute='__MONOTONIC_TIMESTAMP') | list }}"
+  ansible.builtin.debug:
+    msg: "Offline stop took {{ (__rsyslog_stop_us[1] | int - __rsyslog_stop_us[0] | int) / 1000000 }} seconds."

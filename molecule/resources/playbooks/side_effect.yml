@@ -177,6 +177,7 @@
     rsyslog_server: 127.0.0.1
     rsyslog_port: 16514
     rsyslog_backpressure: true
+    rsyslog_imjournal_fsync: true
     rsyslog_imjournal_state_file: /run/rsyslog/imjournal.state
     rsyslog_keepalive: true
     rsyslog_keepalive_time: 60
@@ -244,6 +245,12 @@
       loop_control:
         loop_var: __rsyslog_sequence
         label: "{{ __rsyslog_sequence }}"
+
+    - name: Verify imjournal synchronizes its cursor with backpressure enabled
+      ansible.builtin.wait_for:
+        path: "{{ __rsyslog_journal_config_path }}"
+        search_regex: '(?m)^\s*module\(load="imjournal"[^)]*?\bFSync="on"'
+        timeout: 1
 
     - name: Verify the cursor transfer removed the old file and preserved its contents
       become: true
@@ -570,6 +577,48 @@
               - ansible_facts.os_family == 'Debian'
               - "'No package matching' in ansible_failed_result.msg"
               - "'rsyslog-http' in ansible_failed_result.msg"
+        - name: Take the TLS receiver offline before connecting the synchronous sender
+          become: true
+          become_user: root
+          ansible.builtin.systemd_service:
+            name: molecule-syslog-tls.service
+            state: stopped
+
+        - name: Use synchronous TLS forwarding on the platform without omhttp
+          ansible.builtin.include_role:
+            name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+          vars:
+            rsyslog_transport: tls
+            rsyslog_permitted_peers: [rsyslog-collector.test]
+            rsyslog_backpressure: true
+            rsyslog_imjournal_fsync: true
+            rsyslog_imjournal_state_file: /run/rsyslog/imjournal.state
+            rsyslog_additional_files: []
+
+        - name: Activate the sender with the TLS receiver offline
+          ansible.builtin.meta: flush_handlers
+
+        - name: Generate the journal backlog for the unavailable TLS receiver
+          ansible.builtin.command: systemd-cat -t molecule-pressure-journal /usr/bin/seq 1 5000
+          register: __rsyslog_tls_pressure
+          changed_when: __rsyslog_tls_pressure.rc == 0
+          failed_when: __rsyslog_tls_pressure.rc != 0
+
+        - name: Measure the stop while the TLS action is suspended
+          ansible.builtin.import_tasks: ../tasks/stop_backlogged.yml
+          vars:
+            __rsyslog_output: omfwd
+
+        - name: Restore the receiver and sender after the offline stop
+          become: true
+          become_user: root
+          ansible.builtin.systemd_service:
+            name: "{{ __rsyslog_service }}"
+            state: started
+          loop: [molecule-syslog-tls.service, rsyslog.service]
+          loop_control:
+            loop_var: __rsyslog_service
+
         - name: Finish the unavailable-module case
           ansible.builtin.meta: end_host
 

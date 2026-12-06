@@ -11,7 +11,12 @@ def main() -> None:
         log = Path(f"/run/molecule-pressure-{source}.jsonl")
         with log.open(encoding="utf-8") as capture:
             values = [json.loads(line)["stream"]["values"][0][1] for line in capture]
-        records = [int(value) for value in values if value not in {"ready", "end"}]
+        if source == "file":
+            markers = [value for value in values if value in {"before-upgrade", "ready"}]
+            if markers != ["before-upgrade", "ready"]:
+                raise ValueError(f"Expected both file markers exactly once in order, got {markers}")
+        controls = {"baseline", "before-upgrade", "ready", "end"}
+        records = [int(value) for value in values if value not in controls]
         received = [number for number, _copies in groupby(records)]
         # imfile can checkpoint its first in-flight line during the offline stop.
         first = 2 if source == "file" and received[:1] == [2] else 1

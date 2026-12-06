@@ -22,6 +22,9 @@ rsyslog_forward_only: false
 # Absolute journal cursor path; an empty value keeps the existing platform location.
 rsyslog_imjournal_state_file: ''
 
+# Synchronize each journal cursor checkpoint on persistent storage.
+rsyslog_imjournal_fsync: false
+
 # Journal input rate-limit window in seconds, with zero disabling the limit.
 rsyslog_imjournal_ratelimit_interval: 600
 

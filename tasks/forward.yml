@@ -12,16 +12,6 @@
   when: ansible_facts.distribution == 'Ubuntu'
   notify: restart rsyslog
 
-- name: forward | Create the private directory for input positions and queued messages
-  become: true
-  become_user: root
-  ansible.builtin.file:
-    path: "{{ __rsyslog_state_directory }}"
-    state: directory
-    owner: "{{ __rsyslog_state_owner }}"
-    group: "{{ __rsyslog_state_owner }}"
-    mode: '0700'
-
 - name: forward | Permit the Ubuntu AppArmor profile to read sender inputs
   become: true
   become_user: root

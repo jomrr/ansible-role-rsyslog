@@ -114,6 +114,20 @@ Default:
 rsyslog_imjournal_state_file: ''
 ```
 
+### `rsyslog_imjournal_fsync`
+
+Type: `bool`. Required: `false`.
+
+Synchronize each imjournal cursor checkpoint to disk to protect it against
+corruption after a crash. A cursor on tmpfs remains volatile.
+The durable forwarding mode also enables this setting.
+
+Default:
+
+```yaml
+rsyslog_imjournal_fsync: false
+```
+
 ### `rsyslog_imjournal_ratelimit_interval`
 
 Type: `int`. Required: `false`.
@@ -411,28 +425,43 @@ place.
   /var/spool/rsyslog/central/imjournal.state elsewhere. Choose a dedicated
   directory such as /run/rsyslog. The role creates it at boot through
   tmpfiles.d; stopping and restarting the service leaves it intact. Other parent
-  directories must be writable by rsyslog. With backpressure and an explicit
-  cursor path, imfile also keeps its position files in that directory. When the
-  configured path changes, the role stops rsyslog, copies its final journal
-  checkpoint to the new location and starts the service before removing the old
-  cursor. This includes moves between persistent storage and /run, and moves
-  back to the default path. Without a saved cursor, imjournal reads the retained
-  journal from the beginning. imfile positions belong to individual files and
-  are not migrated with the journal cursor. Drain old forwarding spools before
-  switching to synchronous forwarding.
+  directories must be writable by rsyslog. When the configured path changes, the
+  role stops rsyslog, copies its final journal checkpoint to the new location
+  and starts the service before removing the old cursor. This includes moves
+  between persistent storage and /run, and moves back to the default path. With
+  upstream defaults, a missing or invalid cursor makes imjournal read the
+  retained journal from the beginning. Enabling IgnorePreviousMessages makes it
+  skip to the end in that case. imfile keeps its read positions in the role's
+  persistent state directory because the monitored log files survive reboots.
+  This directory is /var/lib/rsyslog/central on Red Hat and
+  /var/spool/rsyslog/central on the other supported platforms. When upgrading a
+  sender that kept imfile positions beside its journal cursor, the role stops
+  rsyslog and copies the final positions into the persistent directory before
+  restarting it. If both directories hold a position for the same file, the copy
+  from the previously active directory takes precedence. The previous directory
+  retains its copies. Positions already lost when tmpfs was cleared cannot be
+  recovered. Drain old forwarding spools before switching to synchronous
+  forwarding.
 - Journal checkpoints normally leave up to PersistStateInterval minus one
   completed entries since the last checkpoint. A crash between delivery and
-  checkpoint, or loss of the cursor itself, can replay additional records. A
-  stop with a line in flight can advance the saved position past an
-  unacknowledged line. The Loki outage test writes 5000 journal records and 5000
-  file lines. It stops the sender, checks successful service deactivation,
-  starts it with the receiver still offline and rotates the open file by
-  renaming and creating a new file. On Fedora, AlmaLinux, openSUSE Leap and
-  Tumbleweed, the receiver got journal records 1 through 5000 and file lines 2
-  through 5000 across both inodes, each in producer order without duplicates.
-  The first file line was in flight at shutdown. The spool directory gained no
-  forwarding files. Keep rotated files available until the reader catches up. A
-  restart after a rename can leave the unread tail outside a monitored path.
+  checkpoint can replay additional records. Enable rsyslog_imjournal_fsync to
+  flush each cursor checkpoint to persistent storage even with backpressure.
+  This protects the cursor against corruption after a crash or power failure. A
+  cursor on tmpfs under /run still disappears at reboot. A stop with a line in
+  flight can advance the saved position past an unacknowledged line. The Loki
+  outage test writes 5000 journal records and 5000 file lines. It stops the
+  sender, checks successful service deactivation, starts it with the receiver
+  still offline and rotates the open file by renaming and creating a new file.
+  From systemd's stop request to successful deactivation, the Loki senders took
+  2.007 seconds on Fedora, 2.008 on AlmaLinux, 2.011 on openSUSE Leap and 2.006
+  on openSUSE Tumbleweed. Debian and Ubuntu each stopped in 1.003 seconds with a
+  suspended TLS action. Their configured repositories did not provide omhttp. On
+  all four Loki senders, the receiver got journal records 1 through 5000 and
+  file lines 2 through 5000 across both inodes, each in producer order without
+  duplicates. The first file line was in flight at shutdown. The spool directory
+  gained no forwarding files. Keep rotated files available until the reader
+  catches up. A restart after a rename can leave the unread tail outside a
+  monitored path.
 - Each durable forwarding queue uses queue.size=2147483647, the largest message
   count rsyslog accepts. Its byte budget is rsyslog_queue_max_disk_space. The
   first limit reached bounds each spool. Rsyslog may warn about the large count
@@ -455,9 +484,9 @@ place.
 - Set rsyslog_durable to true to use a disk queue with one worker, synchronous
   writes and a checkpoint for each record. This trades throughput for crash
   resilience. It also synchronizes imjournal state-file writes at the configured
-  persistence interval. On Red Hat the role sets FSync on the distribution's
-  imjournal load in /etc/rsyslog.conf and restores the original setting when
-  disabled. The default queue is memory-backed with disk assistance. Both modes
+  persistence interval. On Red Hat the role restores the distribution's original
+  imjournal FSync setting when both rsyslog_durable and rsyslog_imjournal_fsync
+  are false. The default queue is memory-backed with disk assistance. Both modes
   use rsyslog_queue_max_disk_space per queue.
 - TCP keepalive is off by default. With 60 seconds of idle time, a 15-second
   interval and 4 unanswered probes, Linux can detect an unreachable peer on an
@@ -638,6 +667,7 @@ place.
 ## References
 
 - [Journal input](https://docs.rsyslog.com/doc/configuration/modules/imjournal.html)
+- [Invalid journal cursors](https://docs.rsyslog.com/doc/reference/parameters/imjournal-ignorenonvalidstatefile.html)
 - [Text file input](https://docs.rsyslog.com/doc/configuration/modules/imfile.html)
 - [Remote forwarding](https://docs.rsyslog.com/doc/configuration/modules/omfwd.html)
 - [HTTP output](https://docs.rsyslog.com/doc/configuration/modules/omhttp.html)

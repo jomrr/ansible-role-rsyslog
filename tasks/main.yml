@@ -34,14 +34,29 @@
   failed_when: __rsyslog_create_cursor_dir.rc != 0
   when: __rsyslog_runtime_cursor_dir
 
-- name: Locate the configuration that currently loads imjournal
+- name: Locate the installed forwarding configuration
+  ansible.builtin.stat:
+    path: /etc/rsyslog.d/01-central.conf
+    get_checksum: false
+  register: __rsyslog_dropin
+
+- name: Read the installed forwarding configuration before relocating input positions
+  become: true
+  become_user: root
+  ansible.builtin.slurp:
+    src: /etc/rsyslog.d/01-central.conf
+  register: __rsyslog_dropin_config
+  no_log: true
+  when: __rsyslog_dropin.stat.exists
+
+- name: Read the permissions of the distribution's imjournal configuration
   ansible.builtin.stat:
     path: "{{ __rsyslog_journal_config_path }}"
     get_checksum: false
   register: __rsyslog_journal_config
-  when: ansible_facts.os_family == 'RedHat' or __rsyslog_forwarding
+  when: ansible_facts.os_family == 'RedHat'
 
-- name: Read the current imjournal settings before changing its cursor
+- name: Read the distribution's imjournal settings
   become: true
   become_user: root
   ansible.builtin.slurp:
@@ -50,9 +65,19 @@
   no_log: true
   when: __rsyslog_journal_config.stat.exists | default(false)
 
-- name: Preserve the last journal position when its path changes
+- name: Create the private directory for input positions and queued messages
+  become: true
+  become_user: root
+  ansible.builtin.file:
+    path: "{{ __rsyslog_state_directory }}"
+    state: directory
+    owner: "{{ __rsyslog_state_owner }}"
+    group: "{{ __rsyslog_state_owner }}"
+    mode: '0700'
+  when: __rsyslog_forwarding or __rsyslog_transfer_imfile
+
+- name: Preserve input positions before switching their storage
   ansible.builtin.import_tasks: cursor.yml
-  when: __rsyslog_cursor_move | length > 0
 
 - name: Configure the distribution's existing imjournal module
   become: true

@@ -9,8 +9,9 @@
   register: __rsyslog_cursor_paths
   changed_when: false
   failed_when: __rsyslog_cursor_paths.rc != 0
+  when: __rsyslog_cursor_move | length > 0
 
-- name: cursor | Transfer the final checkpoint between distinct paths
+- name: cursor | Check the new journal cursor location
   when: __rsyslog_transfer_cursor
   block:
     - name: cursor | Check that the destination directory exists
@@ -32,6 +33,9 @@
       register: __rsyslog_cursor_target
       failed_when: __rsyslog_cursor_target.stat.exists and not __rsyslog_cursor_target.stat.isreg
 
+- name: cursor | Stop inputs before copying their final checkpoints
+  when: __rsyslog_transfer_cursor or __rsyslog_transfer_imfile
+  block:
     - name: cursor | Read socket activation dependencies before stopping the writer
       ansible.builtin.systemd_service:
         name: rsyslog.service
@@ -55,6 +59,9 @@
         name: rsyslog.service
         state: stopped
 
+- name: cursor | Transfer the journal checkpoint
+  when: __rsyslog_transfer_cursor
+  block:
     - name: cursor | Locate the final checkpoint written by imjournal
       become: true
       become_user: root
@@ -78,3 +85,32 @@
         setype: "{{ 'syslogd_var_run_t' if ansible_facts.os_family == 'RedHat' and __rsyslog_cursor_move.destination.startswith('/run/') else omit }}"
         mode: preserve
       when: __rsyslog_checkpoint.stat.exists and (not ansible_check_mode or __rsyslog_cursor_parent.stat.exists)
+
+- name: cursor | Transfer file positions from the previous imfile configuration
+  when: __rsyslog_transfer_imfile
+  block:
+    - name: cursor | Locate the last checkpoints of the stopped file reader
+      become: true
+      become_user: root
+      ansible.builtin.find:
+        paths: "{{ __rsyslog_previous_imfile_dir }}"
+        use_regex: true
+        patterns: ['^imfile-state:[0-9]+(:[0-9a-fA-F]+)?$']
+      register: __rsyslog_old_positions
+
+    - name: cursor | Copy active reader checkpoints over any superseded positions
+      become: true
+      become_user: root
+      ansible.builtin.copy:
+        remote_src: true
+        src: "{{ __rsyslog_position.path }}"
+        dest: "{{ __rsyslog_state_directory }}/{{ __rsyslog_position.path | basename }}"
+        owner: "{{ __rsyslog_state_owner }}"
+        group: "{{ __rsyslog_state_owner }}"
+        mode: preserve
+        setype: _default
+      loop: "{{ __rsyslog_old_positions.files }}"
+      loop_control:
+        loop_var: __rsyslog_position
+        label: "{{ __rsyslog_position.path | basename }}"
+      when: __rsyslog_position.pw_name in ['root', __rsyslog_state_owner]

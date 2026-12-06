@@ -35,6 +35,13 @@ argument_specs:
           - When the path changes, the role stops rsyslog and transfers the last saved cursor
             before starting it again.
           - A custom directory under /run is created at boot and survives service restarts.
+      rsyslog_imjournal_fsync:
+        type: bool
+        default: false
+        description:
+          - Synchronize each imjournal cursor checkpoint to disk to protect it against corruption
+            after a crash. A cursor on tmpfs remains volatile.
+          - The durable forwarding mode also enables this setting.
       rsyslog_imjournal_ratelimit_interval:
         type: int
         default: 600

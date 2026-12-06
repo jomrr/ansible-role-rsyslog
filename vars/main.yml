@@ -9,11 +9,18 @@ __rsyslog_validate_config: /usr/local/sbin/rsyslog-validate-snippet %s
 __rsyslog_validate_timezone_table: /usr/bin/python3 -m json.tool %s /dev/null
 __rsyslog_forwarding: "{{ rsyslog_server is defined and rsyslog_server not in [none, ''] }}"
 __rsyslog_journal_config_path: "{{ '/etc/rsyslog.conf' if ansible_facts.os_family == 'RedHat' else '/etc/rsyslog.d/01-central.conf' }}"
-__rsyslog_original_config: "{{ __rsyslog_main_config.content | default('') | b64decode }}"
-__rsyslog_updated_config: "{{ __rsyslog_original_config | rsyslog_imjournal_settings(rsyslog_durable | bool, rsyslog_imjournal_state_file) }}"
+__rsyslog_previous_forwarding_config: "{{ __rsyslog_dropin_config.content | default('') | b64decode }}"
+__rsyslog_original_config: >-
+  {{ (__rsyslog_main_config.content | default('') | b64decode) if ansible_facts.os_family == 'RedHat' else __rsyslog_previous_forwarding_config }}
+__rsyslog_imjournal_fsync: "{{ rsyslog_imjournal_fsync | bool or rsyslog_durable | bool }}"
+__rsyslog_updated_config: "{{ __rsyslog_original_config | rsyslog_imjournal_settings(__rsyslog_imjournal_fsync, rsyslog_imjournal_state_file) }}"
 __rsyslog_target_state_file: >-
   {{ (__rsyslog_updated_config | rsyslog_imjournal_statefile) if ansible_facts.os_family == 'RedHat'
-     else rsyslog_imjournal_state_file or (__rsyslog_state_directory ~ '/imjournal.state') }}
+     else (rsyslog_imjournal_state_file or (__rsyslog_state_directory ~ '/imjournal.state')) if __rsyslog_forwarding else '' }}
+# Previous releases rendered the imfile module on a single line in the forwarding drop-in.
+__rsyslog_imfile_directory_pattern: '(?m)^module\(load="imfile" statefile\.directory="(/[^"\n]*)"\)$'
+__rsyslog_previous_imfile_dir: "{{ __rsyslog_previous_forwarding_config | regex_findall(__rsyslog_imfile_directory_pattern) | first | default('') }}"
+__rsyslog_transfer_imfile: "{{ __rsyslog_previous_imfile_dir != '' and __rsyslog_previous_imfile_dir != __rsyslog_state_directory }}"
 __rsyslog_cursor_move: "{{ __rsyslog_original_config | rsyslog_imjournal_cursor_move(__rsyslog_target_state_file) }}"
 __rsyslog_transfer_cursor: "{{ __rsyslog_cursor_move | length > 0 and __rsyslog_cursor_paths.stdout_lines[0] != __rsyslog_cursor_paths.stdout_lines[1] }}"
 __rsyslog_runtime_cursor_dir: >-

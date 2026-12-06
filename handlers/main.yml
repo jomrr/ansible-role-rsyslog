@@ -17,5 +17,5 @@
   ansible.builtin.systemd_service:
     name: rsyslog.service
     # A cursor transfer already started the service with the validated configuration.
-    state: "{{ 'started' if __rsyslog_checkpoint is defined and __rsyslog_checkpoint is not skipped else 'restarted' }}"
+    state: "{{ 'started' if __rsyslog_triggers is defined and __rsyslog_triggers is not skipped else 'restarted' }}"
   listen: restart rsyslog

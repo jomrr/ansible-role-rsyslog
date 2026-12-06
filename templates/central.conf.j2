@@ -13,14 +13,13 @@ module(load="imjournal" StateFile="{{ rsyslog_imjournal_state_file or (__rsyslog
 {% if __rsyslog_custom_burst %}
        Ratelimit.Burst="{{ rsyslog_imjournal_ratelimit_burst | int }}"
 {% endif %}
-{% if rsyslog_durable | bool %}
+{% if __rsyslog_imjournal_fsync %}
        FSync="on"
 {% endif %}
        PersistStateInterval="100")
 {% endif %}
 {% if __rsyslog_file_inputs %}
-{% set cursor_parent = rsyslog_imjournal_state_file | dirname if rsyslog_backpressure | bool else '' %}
-module(load="imfile" statefile.directory="{{ cursor_parent or __rsyslog_state_directory }}")
+module(load="imfile" statefile.directory="{{ __rsyslog_state_directory }}")
 {% endif %}
 {% if __rsyslog_timestamp_inputs or rsyslog_transport == 'loki' %}
 template(name="central_original_time" type="string" string="%timereported:::date-rfc3339%")
