@@ -395,12 +395,15 @@
         name: rsyslog.service
         state: stopped
 
-    - name: Remove consumed inputs so only the saved queue can deliver their records
+    # Keep their inodes allocated while imfile still has checkpoints for them.
+    - name: Move consumed inputs out of the monitored paths before replaying the TCP queue
       become: true
       become_user: root
-      ansible.builtin.file:
-        path: "/var/log/{{ __rsyslog_consumed }}"
-        state: absent
+      ansible.builtin.command:
+        argv: [mv, "/var/log/{{ __rsyslog_consumed }}", "/var/log/{{ __rsyslog_consumed }}.consumed"]
+      register: __rsyslog_moved_input
+      changed_when: __rsyslog_moved_input.rc == 0
+      failed_when: __rsyslog_moved_input.rc != 0
       loop: [molecule-extra.log, molecule-time-nginx]
       loop_control:
         loop_var: __rsyslog_consumed

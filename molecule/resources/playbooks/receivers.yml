@@ -63,7 +63,6 @@
                *  (2020-11-26 13:37:00): [nss] archived sssd backtrace
         - name: plain
           lines: '2020-11-26T12:00:00Z archived plain'
-        # Allocate this file before the TCP replay test unlinks monitored inputs.
         - name: loki
           lines: '2020-04-05T01:02:03.012345678-04:00 archived "quote" and \backslash'
       loop_control:
