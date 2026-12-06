@@ -25,6 +25,8 @@
       rsyslog_queue_max_disk_space: 256m
       rsyslog_forward_only: false
       rsyslog_durable: false
+      rsyslog_backpressure: false
+      rsyslog_imjournal_state_file: ''
       rsyslog_excluded_programs: []
     __rsyslog_rendered: >-
       {{ lookup('ansible.builtin.template', __rsyslog_role_dir ~ '/templates/central.conf.j2',

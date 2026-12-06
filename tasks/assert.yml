@@ -10,6 +10,15 @@
     fail_msg: Supply nonnegative 32-bit integers for the journal rate-limit interval and burst.
     quiet: true
 
+- name: assert | Check buffering mode and journal cursor path
+  ansible.builtin.assert:
+    that:
+      - not (rsyslog_backpressure | bool and rsyslog_durable | bool)
+      - rsyslog_imjournal_state_file == '' or rsyslog_imjournal_state_file is match('^(/[-A-Za-z0-9_.+]+)+\Z')
+      - "'.' not in rsyslog_imjournal_state_file.split('/') and '..' not in rsyslog_imjournal_state_file.split('/')"
+    fail_msg: Choose one buffering mode and supply an absolute journal cursor file path or an empty string.
+    quiet: true
+
 - name: assert | Check forwarding settings
   when: __rsyslog_forwarding
   block:
@@ -19,7 +28,7 @@
           - rsyslog_server is match('^[A-Za-z0-9:][A-Za-z0-9.:-]*\Z')
           - rsyslog_port | int >= 1
           - rsyslog_port | int <= 65535
-          - rsyslog_queue_max_disk_space is match('^[1-9][0-9]*[kKmMgGtT]?\Z')
+          - rsyslog_backpressure | bool or rsyslog_queue_max_disk_space is match('^[1-9][0-9]*[kKmMgGtT]?\Z')
         fail_msg: Supply a receiver address, a port from 1 to 65535 and a positive queue size such as 256m.
         quiet: true
 

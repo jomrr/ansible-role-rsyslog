@@ -8,6 +8,17 @@ __rsyslog_validate_service: /usr/sbin/rsyslogd -N1
 __rsyslog_validate_config: /usr/local/sbin/rsyslog-validate-snippet %s
 __rsyslog_validate_timezone_table: /usr/bin/python3 -m json.tool %s /dev/null
 __rsyslog_forwarding: "{{ rsyslog_server is defined and rsyslog_server not in [none, ''] }}"
+__rsyslog_journal_config_path: "{{ '/etc/rsyslog.conf' if ansible_facts.os_family == 'RedHat' else '/etc/rsyslog.d/01-central.conf' }}"
+__rsyslog_original_config: "{{ __rsyslog_main_config.content | default('') | b64decode }}"
+__rsyslog_updated_config: "{{ __rsyslog_original_config | rsyslog_imjournal_settings(rsyslog_durable | bool, rsyslog_imjournal_state_file) }}"
+__rsyslog_target_state_file: >-
+  {{ (__rsyslog_updated_config | rsyslog_imjournal_statefile) if ansible_facts.os_family == 'RedHat'
+     else rsyslog_imjournal_state_file or (__rsyslog_state_directory ~ '/imjournal.state') }}
+__rsyslog_cursor_move: "{{ __rsyslog_original_config | rsyslog_imjournal_cursor_move(__rsyslog_target_state_file) }}"
+__rsyslog_transfer_cursor: "{{ __rsyslog_cursor_move | length > 0 and __rsyslog_cursor_paths.stdout_lines[0] != __rsyslog_cursor_paths.stdout_lines[1] }}"
+__rsyslog_runtime_cursor_dir: >-
+  {{ (ansible_facts.os_family == 'RedHat' or __rsyslog_forwarding)
+     and (rsyslog_imjournal_state_file | dirname).startswith('/run/') }}
 __rsyslog_custom_interval: "{{ rsyslog_imjournal_ratelimit_interval | int != 600 }}"
 __rsyslog_custom_burst: "{{ rsyslog_imjournal_ratelimit_burst | int != 20000 }}"
 __rsyslog_journal_dropin: "{{ ansible_facts.os_family == 'RedHat' and (__rsyslog_custom_interval or __rsyslog_custom_burst) }}"

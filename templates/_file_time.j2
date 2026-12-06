@@ -1,5 +1,5 @@
 {% set spec = input.timestamp %}
-ruleset(name="{{ ruleset }}") {
+ruleset(name="{{ ruleset }}"{{ ' queue.type="Direct"' if rsyslog_backpressure | bool else '' }}) {
 {% if spec.field is defined %}
     if parse_json($msg, "\$.record") == 0 then set $.stamp = $.record!{{ spec.field }};
 {% else %}

@@ -3,6 +3,14 @@
 
 @{run}/log/journal/** r,
 /var/log/ r,
+{% if rsyslog_imjournal_state_file %}
+"{{ rsyslog_imjournal_state_file | dirname }}/" r,
+"{{ rsyslog_imjournal_state_file }}" rw,
+"{{ rsyslog_imjournal_state_file }}.tmp*" rw,
+{% if rsyslog_backpressure | bool and __rsyslog_file_inputs %}
+"{{ rsyslog_imjournal_state_file | dirname }}/imfile-state:*" rw,
+{% endif %}
+{% endif %}
 {% if rsyslog_transport in ['tls', 'loki'] %}
 include <abstractions/ssl_certs>
 "{{ rsyslog_ca_file | default(__rsyslog_ca_bundle, true) }}" r,

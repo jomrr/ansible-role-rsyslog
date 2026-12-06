@@ -1,0 +1,80 @@
+---
+# role: rsyslog
+# file: tasks/cursor.yml
+
+- name: cursor | Resolve cursor paths on the sender
+  ansible.builtin.command:
+    argv: [realpath, -m, --, "{{ __rsyslog_cursor_move.source }}", "{{ __rsyslog_cursor_move.destination }}"]
+  check_mode: false
+  register: __rsyslog_cursor_paths
+  changed_when: false
+  failed_when: __rsyslog_cursor_paths.rc != 0
+
+- name: cursor | Transfer the final checkpoint between distinct paths
+  when: __rsyslog_transfer_cursor
+  block:
+    - name: cursor | Check that the destination directory exists
+      become: true
+      become_user: root
+      ansible.builtin.stat:
+        path: "{{ __rsyslog_cursor_move.destination | dirname }}"
+        follow: true
+        get_checksum: false
+      register: __rsyslog_cursor_parent
+      failed_when: not ansible_check_mode and not (__rsyslog_cursor_parent.stat.isdir | default(false))
+
+    - name: cursor | Check that the destination is a cursor file
+      become: true
+      become_user: root
+      ansible.builtin.stat:
+        path: "{{ __rsyslog_cursor_move.destination }}"
+        get_checksum: false
+      register: __rsyslog_cursor_target
+      failed_when: __rsyslog_cursor_target.stat.exists and not __rsyslog_cursor_target.stat.isreg
+
+    - name: cursor | Read socket activation dependencies before stopping the writer
+      ansible.builtin.systemd_service:
+        name: rsyslog.service
+        state: stopped
+      check_mode: true
+      register: __rsyslog_triggers
+      changed_when: false
+
+    - name: cursor | Stop socket activation during the transfer
+      become: true
+      become_user: root
+      ansible.builtin.systemd_service:
+        name: syslog.socket
+        state: stopped
+      when: "'syslog.socket' in (__rsyslog_triggers.status.TriggeredBy | default('')).split()"
+
+    - name: cursor | Stop rsyslog to flush the old cursor
+      become: true
+      become_user: root
+      ansible.builtin.systemd_service:
+        name: rsyslog.service
+        state: stopped
+
+    - name: cursor | Locate the final checkpoint written by imjournal
+      become: true
+      become_user: root
+      ansible.builtin.stat:
+        path: "{{ __rsyslog_cursor_move.source }}"
+        get_checksum: false
+        follow: true
+      register: __rsyslog_checkpoint
+      failed_when: __rsyslog_checkpoint.stat.exists and not __rsyslog_checkpoint.stat.isreg
+
+    - name: cursor | Copy the checkpoint atomically before switching the configuration
+      become: true
+      become_user: root
+      ansible.builtin.copy:
+        remote_src: true
+        src: "{{ __rsyslog_cursor_move.source }}"
+        dest: "{{ __rsyslog_cursor_move.destination }}"
+        owner: "{{ __rsyslog_state_owner }}"
+        group: "{{ __rsyslog_state_owner }}"
+        # A file installed by Ansible under /run would otherwise inherit var_run_t.
+        setype: "{{ 'syslogd_var_run_t' if ansible_facts.os_family == 'RedHat' and __rsyslog_cursor_move.destination.startswith('/run/') else omit }}"
+        mode: preserve
+      when: __rsyslog_checkpoint.stat.exists and (not ansible_check_mode or __rsyslog_cursor_parent.stat.exists)

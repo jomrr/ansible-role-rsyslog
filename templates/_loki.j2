@@ -26,7 +26,7 @@ ruleset(name="central_send_loki") {
 {% if rsyslog_client_cert_file %}
            tls.mycert="{{ rsyslog_client_cert_file }}" tls.myprivkey="{{ rsyslog_client_key_file }}"
 {% endif %}
-           template="central_loki" batch="off" queue.dequeueBatchSize="1"
+           template="central_loki" batch="off"{{ '' if rsyslog_backpressure | bool else ' queue.dequeueBatchSize="1"' }}
 {% set queue_filename = 'forward-loki' %}
 {% include '_queue.j2' +%}
 )

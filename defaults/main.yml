@@ -19,6 +19,9 @@ rsyslog_forward_only: false
 # Journal input
 # ------------------------------------------------------------------------------
 
+# Absolute journal cursor path; an empty value keeps the existing platform location.
+rsyslog_imjournal_state_file: ''
+
 # Journal input rate-limit window in seconds, with zero disabling the limit.
 rsyslog_imjournal_ratelimit_interval: 600
 
@@ -75,6 +78,9 @@ rsyslog_min_severity: info
 # Exact rsyslog program names excluded from remote forwarding.
 rsyslog_excluded_programs: []
 # rsyslog_excluded_programs: [loki]
+
+# Read journal and file records synchronously while the forwarding action retries.
+rsyslog_backpressure: false
 
 # Synchronize each forwarding queue checkpoint and imjournal state write to disk.
 rsyslog_durable: false

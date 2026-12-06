@@ -24,7 +24,17 @@ argument_specs:
         description:
           - When forwarding is enabled, stop all messages in the default ruleset before
             the distribution's local logging rules.
-          - The forwarding queue still buffers records when the receiver is offline.
+          - During an outage, the selected buffering mode retains records in the forwarding
+            queue or in the original inputs.
+      rsyslog_imjournal_state_file:
+        type: path
+        default: ''
+        description:
+          - Absolute imjournal cursor file. An empty value preserves the existing distribution
+            or role path.
+          - When the path changes, the role stops rsyslog and transfers the last saved cursor
+            before starting it again.
+          - A custom directory under /run is created at boot and survives service restarts.
       rsyslog_imjournal_ratelimit_interval:
         type: int
         default: 600
@@ -121,18 +131,25 @@ argument_specs:
         description:
           - Skip remote forwarding for journal and file records whose rsyslog programname
             exactly matches a listed name. Matching is case-sensitive.
+      rsyslog_backpressure:
+        type: bool
+        default: false
+        description:
+          - Forward synchronously and keep the backlog in the source journal and text files.
+            Mutually exclusive with rsyslog_durable.
       rsyslog_durable:
         type: bool
         default: false
         description:
           - Use a synchronous disk queue with one worker and a checkpoint per record. Synchronize
-            imjournal state writes to disk.
+            imjournal state writes to disk. Each durable action queue allows up to 2147483647
+            records, subject to rsyslog_queue_max_disk_space.
       rsyslog_queue_max_disk_space:
         type: str
         default: 256m
         description:
-          - Disk budget for the forwarding queue. Supply a positive byte count or an rsyslog
-            size such as 256m.
+          - Disk budget for a buffered forwarding queue. Supply a positive byte count or
+            an rsyslog size such as 256m. Unused with backpressure.
       rsyslog_platform_files:
         type: list
         elements: path

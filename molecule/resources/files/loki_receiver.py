@@ -26,6 +26,8 @@ class LokiReceiver(BaseHTTPRequestHandler):
             prior = output.read_text(encoding="utf-8") if output.exists() else ""
             attempts = len(prior.splitlines())
             status = (429, 503, 204)[min(attempts, 2)]
+        elif stream["stream"]["app"] in {"molecule-pressure-journal", "molecule-pressure-file"}:
+            output = Path("/run") / (stream["stream"]["app"] + ".jsonl")
         elif stream["stream"]["app"] == "molecule-replay-loki":
             output = Path("/run/molecule-loki-replay.jsonl")
         elif stream["stream"]["app"].startswith("molecule-loki-file"):

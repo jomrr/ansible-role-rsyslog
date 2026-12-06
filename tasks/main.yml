@@ -11,38 +11,61 @@
 - name: Install rsyslog with TLS support
   ansible.builtin.import_tasks: install.yml
 
-- name: Set durability on the distribution's journal input
-  when: ansible_facts.os_family == 'RedHat'
+- name: Install the boot-time rule for the journal cursor directory
   become: true
   become_user: root
-  block:
-    - name: Read the distribution's rsyslog configuration
-      ansible.builtin.slurp:
-        src: /etc/rsyslog.conf
-      register: __rsyslog_main_config
-      no_log: true
+  ansible.builtin.copy:
+    content: "d {{ rsyslog_imjournal_state_file | dirname }} :0700 :{{ __rsyslog_state_owner }} :{{ __rsyslog_state_owner }} -\n"
+    dest: /etc/tmpfiles.d/rsyslog-journal-cursor.conf
+    mode: '0644'
+    owner: root
+    group: root
+    backup: "{{ rsyslog_backup }}"
+  when: __rsyslog_runtime_cursor_dir
 
-    - name: Update the distribution's imjournal load when durability changes
-      vars:
-        __rsyslog_original: "{{ __rsyslog_main_config.content | b64decode }}"
-        __rsyslog_updated: "{{ __rsyslog_original | rsyslog_imjournal_fsync(rsyslog_durable | bool) }}"
-      when: __rsyslog_updated != __rsyslog_original
-      block:
-        - name: Read the current configuration permissions
-          ansible.builtin.stat:
-            path: /etc/rsyslog.conf
-            get_checksum: false
-          register: __rsyslog_main_stat
+- name: Create the journal cursor directory before starting rsyslog
+  become: true
+  become_user: root
+  ansible.builtin.command:
+    cmd: systemd-tmpfiles --create /etc/tmpfiles.d/rsyslog-journal-cursor.conf
+    creates: "{{ rsyslog_imjournal_state_file | dirname }}"
+  register: __rsyslog_create_cursor_dir
+  changed_when: __rsyslog_create_cursor_dir.start is defined and __rsyslog_create_cursor_dir.start is not none
+  failed_when: __rsyslog_create_cursor_dir.rc != 0
+  when: __rsyslog_runtime_cursor_dir
 
-        - name: Configure synchronous journal state writes
-          ansible.builtin.copy:
-            content: "{{ __rsyslog_updated }}"
-            dest: /etc/rsyslog.conf
-            mode: "{{ __rsyslog_main_stat.stat.mode }}"
-            backup: "{{ rsyslog_backup }}"
-            validate: /usr/sbin/rsyslogd -N1 -f %s
-          no_log: true
-          notify: restart rsyslog
+- name: Locate the configuration that currently loads imjournal
+  ansible.builtin.stat:
+    path: "{{ __rsyslog_journal_config_path }}"
+    get_checksum: false
+  register: __rsyslog_journal_config
+  when: ansible_facts.os_family == 'RedHat' or __rsyslog_forwarding
+
+- name: Read the current imjournal settings before changing its cursor
+  become: true
+  become_user: root
+  ansible.builtin.slurp:
+    src: "{{ __rsyslog_journal_config_path }}"
+  register: __rsyslog_main_config
+  no_log: true
+  when: __rsyslog_journal_config.stat.exists | default(false)
+
+- name: Preserve the last journal position when its path changes
+  ansible.builtin.import_tasks: cursor.yml
+  when: __rsyslog_cursor_move | length > 0
+
+- name: Configure the distribution's existing imjournal module
+  become: true
+  become_user: root
+  ansible.builtin.copy:
+    content: "{{ __rsyslog_updated_config }}"
+    dest: /etc/rsyslog.conf
+    mode: "{{ __rsyslog_journal_config.stat.mode }}"
+    backup: "{{ rsyslog_backup }}"
+    validate: /usr/sbin/rsyslogd -N1 -f %s
+  no_log: true
+  when: ansible_facts.os_family == 'RedHat' and __rsyslog_updated_config != __rsyslog_original_config
+  notify: restart rsyslog
 
 - name: Install the native snippet validation helper
   become: true
@@ -81,6 +104,8 @@
     path: "{{ __rsyslog_file.path }}"
     state: absent
   loop:
+    - path: /etc/tmpfiles.d/rsyslog-journal-cursor.conf
+      needed: "{{ __rsyslog_runtime_cursor_dir }}"
     - path: /etc/rsyslog.d/00-imjournal.conf
       needed: "{{ __rsyslog_journal_dropin }}"
     - path: /etc/rsyslog.d/01-central.conf
@@ -112,3 +137,11 @@
     name: rsyslog.service
     enabled: true
     state: started
+
+- name: Remove the old cursor after starting with its saved position
+  become: true
+  become_user: root
+  ansible.builtin.file:
+    path: "{{ __rsyslog_cursor_move.source }}"
+    state: absent
+  when: __rsyslog_transfer_cursor

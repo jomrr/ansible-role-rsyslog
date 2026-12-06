@@ -22,7 +22,7 @@ against the system trust store by default.
 - The enabled rsyslog service, its GnuTLS module and the system CA certificates
   on every host.
 - Rate limiting for the active rsyslog journal input.
-- With a receiver configured, a forwarding drop-in, a forwarding queue, and any
+- With a receiver configured, a forwarding drop-in, optional queueing, and any
   explicitly selected text log inputs.
 
 ### Not Managed
@@ -89,12 +89,29 @@ Type: `bool`. Required: `false`.
 
 When forwarding is enabled, stop all messages in the default ruleset before the
 distribution's local logging rules.
-The forwarding queue still buffers records when the receiver is offline.
+During an outage, the selected buffering mode retains records in the forwarding
+queue or in the original inputs.
 
 Default:
 
 ```yaml
 rsyslog_forward_only: false
+```
+
+### `rsyslog_imjournal_state_file`
+
+Type: `path`. Required: `false`.
+
+Absolute imjournal cursor file. An empty value preserves the existing
+distribution or role path.
+When the path changes, the role stops rsyslog and transfers the last saved
+cursor before starting it again.
+A custom directory under /run is created at boot and survives service restarts.
+
+Default:
+
+```yaml
+rsyslog_imjournal_state_file: ''
 ```
 
 ### `rsyslog_imjournal_ratelimit_interval`
@@ -266,12 +283,26 @@ Default:
 rsyslog_excluded_programs: []
 ```
 
+### `rsyslog_backpressure`
+
+Type: `bool`. Required: `false`.
+
+Forward synchronously and keep the backlog in the source journal and text files.
+Mutually exclusive with rsyslog_durable.
+
+Default:
+
+```yaml
+rsyslog_backpressure: false
+```
+
 ### `rsyslog_durable`
 
 Type: `bool`. Required: `false`.
 
 Use a synchronous disk queue with one worker and a checkpoint per record.
-Synchronize imjournal state writes to disk.
+Synchronize imjournal state writes to disk. Each durable action queue allows up
+to 2147483647 records, subject to rsyslog_queue_max_disk_space.
 
 Default:
 
@@ -283,8 +314,8 @@ rsyslog_durable: false
 
 Type: `str`. Required: `false`.
 
-Disk budget for the forwarding queue. Supply a positive byte count or an rsyslog
-size such as 256m.
+Disk budget for a buffered forwarding queue. Supply a positive byte count or an
+rsyslog size such as 256m. Unused with backpressure.
 
 Default:
 
@@ -333,6 +364,7 @@ rsyslog_additional_files: []
 - `/etc/rsyslog.d/00-imjournal.conf`
 - `/etc/rsyslog.d/01-central.conf`
 - `/etc/rsyslog.d/central-timezones.json`
+- `/etc/tmpfiles.d/rsyslog-journal-cursor.conf`
 - `/etc/apparmor.d/rsyslog.d/central-forwarding`
 - `/usr/local/sbin/rsyslog-validate-snippet`
 
@@ -357,6 +389,54 @@ place.
 
 ## Operational Notes
 
+- With rsyslog_backpressure enabled, rsyslog calls the forwarding action
+  synchronously. A suspended output retries indefinitely while the input waits.
+  The retained journal and original files hold the unread backlog. For Loki each
+  reader waits for one HTTPS request per line (batch="off"); request latency
+  limits throughput. HTTP responses classified as permanent failures can still
+  discard a record. TCP and TLS syslog have no receiver acknowledgement.
+- Backpressure sets the main queue to Direct. This keeps imjournal's single
+  reader, its cursor file and the distribution's local rules. Other inputs using
+  the default ruleset also execute synchronously. Red Hat local file writes
+  following the forwarding rule can wait for the receiver. Selected file inputs
+  use explicit Direct rulesets and submit one line at a time.
+- Set rsyslog_imjournal_ratelimit_interval to 0 so imjournal can catch up
+  without discarding bursts. The journal must retain the entire outage plus
+  catch-up time. A volatile journal and cursors under /run disappear at reboot.
+  With rsyslog_forward_only disabled the distribution's local logging can still
+  write journal or socket records to disk.
+- rsyslog_imjournal_state_file selects the absolute journal cursor path. An
+  empty value keeps the packaged Red Hat setting (normally
+  /var/lib/rsyslog/imjournal.state), or the existing role path
+  /var/spool/rsyslog/central/imjournal.state elsewhere. Choose a dedicated
+  directory such as /run/rsyslog. The role creates it at boot through
+  tmpfiles.d; stopping and restarting the service leaves it intact. Other parent
+  directories must be writable by rsyslog. With backpressure and an explicit
+  cursor path, imfile also keeps its position files in that directory. When the
+  configured path changes, the role stops rsyslog, copies its final journal
+  checkpoint to the new location and starts the service before removing the old
+  cursor. This includes moves between persistent storage and /run, and moves
+  back to the default path. Without a saved cursor, imjournal reads the retained
+  journal from the beginning. imfile positions belong to individual files and
+  are not migrated with the journal cursor. Drain old forwarding spools before
+  switching to synchronous forwarding.
+- Journal checkpoints normally leave up to PersistStateInterval minus one
+  completed entries since the last checkpoint. A crash between delivery and
+  checkpoint, or loss of the cursor itself, can replay additional records. A
+  stop with a line in flight can advance the saved position past an
+  unacknowledged line. The Loki outage test writes 5000 journal records and 5000
+  file lines. It stops the sender, checks successful service deactivation,
+  starts it with the receiver still offline and rotates the open file by
+  renaming and creating a new file. On Fedora, AlmaLinux, openSUSE Leap and
+  Tumbleweed, the receiver got journal records 1 through 5000 and file lines 2
+  through 5000 across both inodes, each in producer order without duplicates.
+  The first file line was in flight at shutdown. The spool directory gained no
+  forwarding files. Keep rotated files available until the reader catches up. A
+  restart after a rename can leave the unread tail outside a monitored path.
+- Each durable forwarding queue uses queue.size=2147483647, the largest message
+  count rsyslog accepts. Its byte budget is rsyslog_queue_max_disk_space. The
+  first limit reached bounds each spool. Rsyslog may warn about the large count
+  when parsing the configuration.
 - The Loki transport posts one JSON record per HTTPS request to
   /loki/api/v1/push. It verifies the receiver certificate against
   rsyslog_ca_file or the distribution bundle and checks the hostname against
@@ -409,9 +489,8 @@ place.
   forwarder. After journal forwarding, all messages in the default ruleset stop
   before subsequent rules, including socket and kernel messages and records
   below the forwarding severity threshold. Journald keeps its configured
-  retention. Selected text files still feed the forwarding queue, which buffers
-  undelivered records locally using the configured disk budget. Removing the
-  receiver restores the distribution's local logging.
+  retention. The selected buffering mode applies to both journal and file
+  records. Removing the receiver restores the distribution's local logging.
 - File collection is opt-in on every platform. To forward DNF, APT or Zypper
   logs, list the active files in rsyslog_platform_files for the relevant
   inventory group. imfile assigns severity info; a threshold of notice or higher
@@ -538,6 +617,22 @@ place.
           timestamp: { format: access }
         - path: /var/log/myapp/events.jsonl
           timestamp: { format: iso8601, field: '@timestamp' }
+```
+
+### Use volatile source buffering with a Loki receiver
+
+```yaml
+---
+- name: Forward synchronously from the retained journal and log files
+  hosts: all
+  roles:
+    - role: jomrr.rsyslog
+      rsyslog_server: logs.example.org
+      rsyslog_transport: loki
+      rsyslog_backpressure: true
+      rsyslog_forward_only: true
+      rsyslog_imjournal_ratelimit_interval: 0
+      rsyslog_imjournal_state_file: /run/rsyslog/journal.state
 ```
 
 ## References

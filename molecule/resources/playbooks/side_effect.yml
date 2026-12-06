@@ -17,6 +17,14 @@
       check_mode: true
       register: __rsyslog_before_reapply
 
+- name: Check syslog configuration compatibility
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check the TLS and TCP reference configurations
+      ansible.builtin.import_tasks: ../tasks/compare_forwarding.yml
+
 - name: Reapply and verify default TLS forwarding
   hosts: all
   gather_facts: true
@@ -73,6 +81,18 @@
       ansible.builtin.wait_for:
         path: /var/log/molecule-collector-tls
         search_regex: '(?m)^[0-9]+ <[0-9]+>1 \S+ \S+ loki \d+ - - central-journal-probe$'
+        timeout: 45
+
+    - name: Write a warning before changing the journal cursor location
+      ansible.builtin.command: systemd-cat -p warning -t molecule-cursor /bin/echo before-cursor-move
+      register: __rsyslog_cursor_marker
+      changed_when: __rsyslog_cursor_marker.rc == 0
+      failed_when: __rsyslog_cursor_marker.rc != 0
+
+    - name: Wait for delivery of the marker at the original cursor location
+      ansible.builtin.wait_for:
+        path: /var/log/molecule-collector-tls
+        search_regex: 'molecule-cursor [0-9]+ - - before-cursor-move$'
         timeout: 45
 
     - name: Verify the default forwarding connection has no keepalive timer
@@ -156,6 +176,8 @@
   vars:
     rsyslog_server: 127.0.0.1
     rsyslog_port: 16514
+    rsyslog_backpressure: true
+    rsyslog_imjournal_state_file: /run/rsyslog/imjournal.state
     rsyslog_keepalive: true
     rsyslog_keepalive_time: 60
     rsyslog_keepalive_interval: 15
@@ -222,6 +244,32 @@
       loop_control:
         loop_var: __rsyslog_sequence
         label: "{{ __rsyslog_sequence }}"
+
+    - name: Verify the cursor transfer removed the old file and preserved its contents
+      become: true
+      become_user: root
+      ansible.builtin.stat:
+        path: "{{ __rsyslog_cursor_check.path }}"
+        get_checksum: false
+      register: __rsyslog_migrated_cursor
+      failed_when: >-
+        (__rsyslog_migrated_cursor.stat.exists != __rsyslog_cursor_check.present) or
+        (__rsyslog_cursor_check.present and __rsyslog_migrated_cursor.stat.size == 0)
+      loop:
+        - path: "{{ '/var/lib/rsyslog/imjournal.state' if ansible_facts.os_family == 'RedHat' else '/var/spool/rsyslog/central/imjournal.state' }}"
+          present: false
+        - path: /run/rsyslog/imjournal.state
+          present: true
+      loop_control:
+        loop_var: __rsyslog_cursor_check
+        label: "{{ __rsyslog_cursor_check.path }}"
+
+    - name: Verify the new reader resumed after the marker delivered before the move
+      ansible.builtin.command:
+        argv: [grep, -Ec, 'molecule-cursor [0-9]+ - - before-cursor-move$', /var/log/molecule-collector-mtls]
+      register: __rsyslog_replayed_marker
+      changed_when: false
+      failed_when: __rsyslog_replayed_marker.rc != 1
 
     - name: Verify the authenticated sender socket has an active TCP keepalive timer
       ansible.builtin.command: ss -Hnto state established dport = :16514
@@ -480,6 +528,21 @@
       changed_when: false
       failed_when: __rsyslog_excluded_records.rc != 1
 
+- name: Replay a durable TLS queue through a receiver outage
+  hosts: all
+  gather_facts: true
+  become: true
+  become_user: root
+  vars:
+    rsyslog_server: rsyslog-collector.test
+    rsyslog_transport: tls
+    __rsyslog_receiver: molecule-syslog-tls.service
+    __rsyslog_capture: /var/log/molecule-collector-tls
+    __rsyslog_entry_pattern: '(?m)^[0-9]+ <[0-9]+>1 \S+ \S+ molecule-replay-tls \d+ - - molecule-replay-tls-%s$'
+  tasks:
+    - name: Verify the durable TLS backlog
+      ansible.builtin.import_tasks: ../tasks/replay_durable.yml
+
 - name: Exercise Loki forwarding with the modules supplied by configured repositories
   hosts: all
   gather_facts: true
@@ -518,13 +581,23 @@
         dest: /run/molecule-loki-receiver.py
         mode: '0644'
 
+    - name: Install the mutual TLS Loki receiver unit
+      become: true
+      become_user: root
+      ansible.builtin.copy:
+        dest: /run/systemd/system/molecule-loki-receiver.service
+        mode: '0644'
+        content: |
+          [Service]
+          ExecStart=/usr/bin/python3 /run/molecule-loki-receiver.py
+
     - name: Start the mutual TLS Loki receiver
       become: true
       become_user: root
-      ansible.builtin.command: systemd-run --unit=molecule-loki-receiver /usr/bin/python3 /run/molecule-loki-receiver.py
-      register: __rsyslog_loki_service
-      changed_when: __rsyslog_loki_service.rc == 0
-      failed_when: __rsyslog_loki_service.rc != 0
+      ansible.builtin.systemd_service:
+        name: molecule-loki-receiver.service
+        daemon_reload: true
+        state: started
 
     - name: Flush the disk-assisted configuration
       ansible.builtin.meta: flush_handlers
@@ -564,14 +637,14 @@
           Received {{ __rsyslog_stream | to_json }}. Input file SHA1 {{ __rsyslog_source | hash('sha1') }}.
         success_msg: "Received {{ __rsyslog_stream | to_json }}. Input file SHA1 {{ __rsyslog_source | hash('sha1') }}."
 
-    - name: Configure Loki with synchronous disk buffering
-      ansible.builtin.include_role:
-        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    - name: Verify the durable Loki backlog
+      become: true
+      become_user: root
+      ansible.builtin.import_tasks: ../tasks/replay_durable.yml
       vars:
-        rsyslog_durable: true
-
-    - name: Flush the durable configuration
-      ansible.builtin.meta: flush_handlers
+        __rsyslog_receiver: molecule-loki-receiver.service
+        __rsyslog_capture: /run/molecule-loki-replay.jsonl
+        __rsyslog_entry_pattern: '"molecule-replay-loki-%s"'
 
     - name: Write a journal probe for HTTP retries
       ansible.builtin.command: systemd-cat -p notice -t molecule-loki /bin/echo molecule-loki-journal
@@ -606,3 +679,13 @@
           - __rsyslog_attempts[0].stream == __rsyslog_attempts[1].stream == __rsyslog_attempts[2].stream
           - __rsyslog_attempts[0].stream.stream.severity == '5'
           - "__rsyslog_attempts[0].stream['values'] == [[__rsyslog_entry.__REALTIME_TIMESTAMP ~ '000', 'molecule-loki-journal']]"
+
+    - name: Replay journal and rotated file records without a forwarding spool
+      ansible.builtin.import_tasks: ../tasks/backpressure.yml
+      vars:
+        rsyslog_backpressure: true
+        rsyslog_imjournal_ratelimit_interval: 0
+        rsyslog_imjournal_state_file: /run/rsyslog/imjournal.state
+        rsyslog_additional_files:
+          - path: /var/log/molecule-pressure.log
+            tag: molecule-pressure-file

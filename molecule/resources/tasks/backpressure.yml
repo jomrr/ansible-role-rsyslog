@@ -1,0 +1,197 @@
+---
+# role: rsyslog
+# file: molecule/resources/tasks/backpressure.yml
+
+- name: Create the file before starting its reader
+  become: true
+  become_user: root
+  ansible.builtin.copy:
+    content: "ready\n"
+    dest: /var/log/molecule-pressure.log
+    mode: '0644'
+
+- name: Configure synchronous Loki forwarding
+  ansible.builtin.include_role:
+    name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+- name: Activate synchronous forwarding
+  ansible.builtin.meta: flush_handlers
+
+- name: Send a journal marker after the journal reader is configured
+  ansible.builtin.command: systemd-cat -t molecule-pressure-journal /bin/echo ready
+  register: __rsyslog_pressure_ready
+  changed_when: __rsyslog_pressure_ready.rc == 0
+  failed_when: __rsyslog_pressure_ready.rc != 0
+
+- name: Wait for both readers to reach their starting positions
+  ansible.builtin.wait_for:
+    path: "/run/molecule-pressure-{{ __rsyslog_source }}.jsonl"
+    search_regex: '"ready"'
+    timeout: 300
+  loop: [journal, file]
+  loop_control:
+    loop_var: __rsyslog_source
+
+- name: Record the spool directory modification time before the outage
+  ansible.builtin.command: stat -c %y {{ __rsyslog_state_directory }}
+  register: __rsyslog_spool_before
+  changed_when: false
+  failed_when: __rsyslog_spool_before.rc != 0
+
+- name: Take the Loki receiver offline
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: molecule-loki-receiver.service
+    state: stopped
+
+- name: Write 5000 journal records from one producer during the outage
+  ansible.builtin.command: systemd-cat -t molecule-pressure-journal /usr/bin/seq 1 5000
+  register: __rsyslog_journal_write
+  changed_when: __rsyslog_journal_write.rc == 0
+  failed_when: __rsyslog_journal_write.rc != 0
+
+- name: Append the first 2500 file records to the open inode
+  become: true
+  become_user: root
+  ansible.builtin.shell: seq 1 2500 >> /var/log/molecule-pressure.log
+  register: __rsyslog_file_write
+  changed_when: __rsyslog_file_write.rc == 0
+  failed_when: __rsyslog_file_write.rc != 0
+
+- name: Identify the backlogged sender before requesting its stop
+  ansible.builtin.systemd_service:
+    name: rsyslog.service
+    state: started
+  check_mode: true
+  register: __rsyslog_outage_invocation
+  failed_when: __rsyslog_outage_invocation.status.InvocationID | length != 32
+
+- name: Wait until the offline receiver has suspended this sender's HTTP action
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - --boot
+      - --output=json
+      - --lines=1
+      - --no-pager
+      - "--grep=omhttp.*suspend|suspend.*omhttp"
+      - "_SYSTEMD_INVOCATION_ID={{ __rsyslog_outage_invocation.status.InvocationID }}"
+  register: __rsyslog_suspended
+  changed_when: false
+  failed_when: __rsyslog_suspended.rc not in [0, 1]
+  until: __rsyslog_suspended.rc == 0 and __rsyslog_suspended.stdout != ''
+  retries: 45
+  delay: 1
+
+- name: Stop the sender while the receiver is offline
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: rsyslog.service
+    state: stopped
+
+- name: Require systemd's successful deactivation event for this invocation
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - --boot
+      - --output=json
+      - --no-pager
+      - _PID=1
+      - UNIT=rsyslog.service
+      - "INVOCATION_ID={{ __rsyslog_outage_invocation.status.InvocationID }}"
+      - MESSAGE_ID=7ad2d189f7e94e70a38c781354912448
+  register: __rsyslog_clean_stop
+  changed_when: false
+  failed_when: __rsyslog_clean_stop.rc != 0
+  until: __rsyslog_clean_stop.stdout != ''
+  retries: 5
+  delay: 1
+
+- name: Start the sender again while both sources are backlogged
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: rsyslog.service
+    state: started
+
+- name: Read the new sender PID
+  ansible.builtin.systemd_service:
+    name: rsyslog.service
+    state: started
+  check_mode: true
+  register: __rsyslog_pressure_pid
+  failed_when: __rsyslog_pressure_pid.status.MainPID | int == 0
+
+- name: Wait until the restarted file reader holds the original inode
+  become: true
+  become_user: root
+  ansible.builtin.command:
+    cmd: find -L /proc/{{ __rsyslog_pressure_pid.status.MainPID }}/fd -maxdepth 1 -samefile /var/log/molecule-pressure.log -print -quit
+  register: __rsyslog_open_input
+  changed_when: false
+  failed_when: __rsyslog_open_input.rc != 0
+  until: __rsyslog_open_input.stdout != ''
+  retries: 45
+  delay: 1
+
+- name: Rotate the open file while the receiver is offline
+  become: true
+  become_user: root
+  ansible.builtin.command: mv /var/log/molecule-pressure.log /var/log/molecule-pressure.log.1
+  register: __rsyslog_rotation
+  changed_when: __rsyslog_rotation.rc == 0
+  failed_when: __rsyslog_rotation.rc != 0
+
+- name: Write the remaining 2500 file records to the new inode
+  become: true
+  become_user: root
+  ansible.builtin.copy:
+    content: |
+      {% for number in range(2501, 5001) %}
+      {{ number }}
+      {% endfor %}
+      end
+    dest: /var/log/molecule-pressure.log
+    mode: '0644'
+
+- name: Mark the end of the offline journal stream
+  ansible.builtin.command: systemd-cat -t molecule-pressure-journal /bin/echo end
+  register: __rsyslog_pressure_end
+  changed_when: __rsyslog_pressure_end.rc == 0
+  failed_when: __rsyslog_pressure_end.rc != 0
+
+- name: Check that the outage created no directory entry in the forwarding spool
+  ansible.builtin.command: stat -c %y {{ __rsyslog_state_directory }}
+  register: __rsyslog_spool_after
+  changed_when: false
+  failed_when: __rsyslog_spool_after.rc != 0 or __rsyslog_spool_after.stdout != __rsyslog_spool_before.stdout
+
+- name: Restore the receiver
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: molecule-loki-receiver.service
+    state: started
+
+- name: Wait for the end of each stream at the receiver
+  ansible.builtin.wait_for:
+    path: "/run/molecule-pressure-{{ __rsyslog_source }}.jsonl"
+    search_regex: '"end"'
+    timeout: 360
+  loop: [journal, file]
+  loop_control:
+    loop_var: __rsyslog_source
+
+- name: Verify the sequence received from each source
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir | dirname }}/files/check_backpressure.py"
+    executable: /usr/bin/python3
+  register: __rsyslog_pressure_sequence
+  changed_when: false
+  failed_when: __rsyslog_pressure_sequence.rc != 0
+
+- name: Show the received ranges and duplicate counts
+  ansible.builtin.debug:
+    var: __rsyslog_pressure_sequence.stdout_lines
