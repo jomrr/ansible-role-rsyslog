@@ -16,7 +16,7 @@ module(load="imjournal" StateFile="{{ rsyslog_imjournal_state_file or (__rsyslog
 {% if __rsyslog_imjournal_fsync %}
        FSync="on"
 {% endif %}
-       PersistStateInterval="100")
+       PersistStateInterval="{{ rsyslog_imjournal_persist_state_interval | int }}")
 {% endif %}
 {% if __rsyslog_file_inputs %}
 module(load="imfile" statefile.directory="{{ __rsyslog_state_directory }}")
@@ -113,10 +113,8 @@ ruleset(name="central_file" queue.type="Direct") { call central_forward }
 {% endif %}
 input(type="imfile" File="{{ input.path }}" Tag="{{ (input.tag | default(input.path | basename)).rstrip(':') }}:"
 {% if input.startmsg_regex is defined %}
-      startmsg.regex={{ input.startmsg_regex | to_json(ensure_ascii=false) | replace('$', '\\$') }} readTimeout="5" escapeLF="off"
+      startmsg.regex={{ input.startmsg_regex | to_json(ensure_ascii=false) | replace('$', '\\$') }} readTimeout="{{ rsyslog_imfile_read_timeout | int }}" escapeLF="off"
 {% endif %}
-{% if rsyslog_backpressure | bool %}
-      MaxSubmitAtOnce="1"
-{% endif %}
-      Facility="{{ input.facility | default('local0') }}" Severity="info" PersistStateInterval="100" Ruleset="{{ ruleset }}")
+      MaxSubmitAtOnce="{{ rsyslog_imfile_max_submit_at_once | int }}"
+      Facility="{{ input.facility | default('local0') }}" Severity="info" PersistStateInterval="{{ rsyslog_imfile_persist_state_interval | int }}" Ruleset="{{ ruleset }}")
 {% endfor %}

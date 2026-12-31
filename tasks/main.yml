@@ -104,7 +104,7 @@
     backup: "{{ rsyslog_backup }}"
   when: __rsyslog_forwarding or __rsyslog_journal_dropin
 
-- name: Configure rate limits for the distribution's journal input
+- name: Configure checkpoints and rate limits for the distribution's journal input
   become: true
   become_user: root
   ansible.builtin.template:

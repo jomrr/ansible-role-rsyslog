@@ -2,12 +2,15 @@
 # role: rsyslog
 # file: tasks/assert.yml
 
-- name: assert | Check journal input rate limits
+- name: assert | Check journal input rate limits and checkpoint interval
   ansible.builtin.assert:
     that:
       - 0 <= rsyslog_imjournal_ratelimit_interval | int <= 2147483647
       - 0 <= rsyslog_imjournal_ratelimit_burst | int <= 2147483647
-    fail_msg: Supply nonnegative 32-bit integers for the journal rate-limit interval and burst.
+      - >-
+        (ansible_facts.os_family == 'RedHat' and rsyslog_imjournal_persist_state_interval is none)
+        or 1 <= rsyslog_imjournal_persist_state_interval | int <= 2147483647
+    fail_msg: Supply nonnegative 32-bit journal rate limits and a positive checkpoint interval.
     quiet: true
 
 - name: assert | Check buffering mode and journal cursor path
@@ -19,12 +22,12 @@
     fail_msg: Choose one buffering mode and supply an absolute journal cursor file path or an empty string.
     quiet: true
 
-- name: assert | Require a durable Loki output for network inputs
+- name: assert | Require a buffered Loki output for network inputs
   ansible.builtin.assert:
     that:
-      - __rsyslog_forwarding and rsyslog_transport == 'loki' and rsyslog_durable | bool
+      - __rsyslog_forwarding and rsyslog_transport == 'loki' and not rsyslog_backpressure | bool
       - rsyslog_listeners | map(attribute='name') | unique | length == rsyslog_listeners | length
-    fail_msg: Give each listener a unique name and configure rsyslog_server with the Loki transport and durable buffering.
+    fail_msg: Give each listener a unique name and configure rsyslog_server with the Loki transport and backpressure disabled.
     quiet: true
   when: rsyslog_listeners | length > 0
 
@@ -76,16 +79,40 @@
 - name: assert | Check forwarding settings
   when: __rsyslog_forwarding
   block:
-    - name: assert | Check the forwarding destination and queue size
+    - name: assert | Check the forwarding destination and retry settings
       ansible.builtin.assert:
         that:
           - rsyslog_server is match('^[A-Za-z0-9:][A-Za-z0-9.:-]*\Z')
           - rsyslog_port | int >= 1
           - rsyslog_port | int <= 65535
-          - rsyslog_resume_interval | int > 0
-          - rsyslog_backpressure | bool or rsyslog_queue_max_disk_space is match('^[1-9][0-9]*[kKmMgGtT]?\Z')
-        fail_msg: Supply a receiver address, a port from 1 to 65535, a positive retry interval and a positive queue size such as 256m.
+          - 1 <= rsyslog_resume_interval | int <= 2147483647
+          - -1 <= rsyslog_resume_retry_count | int <= 2147483647
+          - rsyslog_transport != 'relp' or 2 <= rsyslog_relp_window_size | int <= 2147483647
+          - rsyslog_transport != 'loki' or 1 <= rsyslog_loki_batch_max_size | int <= 2147483647
+        fail_msg: Check the destination, retry settings, RELP window (at least 2) and Loki request size (at least 1).
         quiet: true
+
+    - name: assert | Check forwarding queue limits
+      ansible.builtin.assert:
+        that:
+          - rsyslog_queue_max_disk_space is match('^[1-9][0-9]*[kKmMgGtT]?\Z')
+          - 1 <= rsyslog_queue_size | int <= 2147483647
+          - 0 <= rsyslog_queue_checkpoint_interval | int <= 2147483647
+          - 1 <= rsyslog_queue_worker_threads | int <= 2147483647
+          - 1 <= rsyslog_queue_dequeue_batch_size | int <= 2147483647
+        fail_msg: Use positive queue limits, worker and batch sizes and a nonnegative checkpoint interval.
+        quiet: true
+      when: not rsyslog_backpressure | bool
+
+    - name: assert | Check file input checkpoints, submissions and multiline timeout
+      ansible.builtin.assert:
+        that:
+          - 0 <= rsyslog_imfile_persist_state_interval | int <= 2147483647
+          - 0 <= rsyslog_imfile_read_timeout | int <= 2147483647
+          - 1 <= rsyslog_imfile_max_submit_at_once | int <= 2147483647
+        fail_msg: Supply a nonnegative file checkpoint interval and read timeout and a positive submission size.
+        quiet: true
+      when: __rsyslog_file_inputs | length > 0
 
     - name: assert | Check TCP keepalive settings
       ansible.builtin.assert:

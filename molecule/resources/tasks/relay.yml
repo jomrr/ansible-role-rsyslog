@@ -5,6 +5,8 @@
 - name: Configure the three network transports with one durable Loki output
   ansible.builtin.include_role:
     name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+  vars:
+    rsyslog_durable: true
 
 - name: Activate the listeners
   ansible.builtin.meta: flush_handlers
@@ -64,6 +66,13 @@
     path: /run/molecule-loki-file.jsonl
     search_regex: relay-accepted
     timeout: 15
+
+- name: Switch the listeners to the default disk-assisted queue
+  ansible.builtin.include_role:
+    name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+- name: Activate disk-assisted forwarding
+  ansible.builtin.meta: flush_handlers
 
 - name: Send syslog over TLS without a client certificate on the optional listener
   ansible.builtin.command:

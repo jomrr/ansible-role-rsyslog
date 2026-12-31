@@ -1,14 +1,14 @@
-{% if rsyslog_resume_interval | int != 30 %}
            action.resumeInterval="{{ rsyslog_resume_interval | int }}"
-{% endif %}
-{% if rsyslog_backpressure | bool %}
-           action.resumeRetryCount="-1"
-{%- else %}
-           action.resumeRetryCount="-1" queue.type="{{ 'Disk' if rsyslog_durable | bool else 'LinkedList' }}" queue.filename="{{ queue_filename }}"
-{% if rsyslog_durable | bool %}
-           queue.size="2147483647"
-           queue.syncQueueFiles="on" queue.checkpointInterval="1" queue.workerThreads="1"
-{% endif %}
+           action.resumeRetryCount="{{ rsyslog_resume_retry_count | int }}"
+{%- if not rsyslog_backpressure | bool +%}
+           queue.type="{{ 'Disk' if rsyslog_durable | bool else 'LinkedList' }}"
+           queue.filename="{{ queue_filename }}"
            queue.spoolDirectory="{{ __rsyslog_state_directory }}"
-           queue.maxDiskSpace="{{ rsyslog_queue_max_disk_space }}"{{ '' if rsyslog_durable | bool else ' queue.saveOnShutdown="on"' }}
+           queue.size="{{ rsyslog_queue_size | int }}"
+           queue.maxDiskSpace="{{ rsyslog_queue_max_disk_space }}"
+           queue.syncQueueFiles="{{ rsyslog_queue_sync_files | bool | ternary('on', 'off') }}"
+           queue.checkpointInterval="{{ rsyslog_queue_checkpoint_interval | int }}"
+           queue.workerThreads="{{ rsyslog_queue_worker_threads | int }}"
+           queue.dequeueBatchSize="{{ rsyslog_queue_dequeue_batch_size | int }}"
+           queue.saveOnShutdown="{{ rsyslog_queue_save_on_shutdown | bool | ternary('on', 'off') }}"
 {%- endif +%}

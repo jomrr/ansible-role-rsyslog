@@ -4,13 +4,14 @@ template(name="central_received_time" type="string" string="%timegenerated:::dat
 {% endif %}
 
 {% set custom_stream = rsyslog_listeners or rsyslog_local_rules %}
+{# omhttp wraps the individual streams in the Loki push document. #}
 template(name="central_loki" type="list") {
 {% if custom_stream %}
-    constant(value="{\"streams\":[{\"stream\":")
+    constant(value="{\"stream\":")
     property(name="$!labels")
     constant(value=",\"values\":[[\"")
 {% else %}
-    constant(value="{\"streams\":[{\"stream\":{\"host\":\"")
+    constant(value="{\"stream\":{\"host\":\"")
     property(name="hostname" field.delimiter="46" field.number="1" format="json")
     constant(value="\",\"app\":\"")
     property(name="app-name" format="json")
@@ -21,13 +22,11 @@ template(name="central_loki" type="list") {
     property(name="$!central_ns")
     constant(value="\",\"")
     property(name="{{ '$!message' if rsyslog_listeners else 'msg' }}" format="json")
-{% if custom_stream %}
     constant(value="\"")
+{% if custom_stream %}
     property(name="$!central_metadata")
-    constant(value="]]}]}")
-{% else %}
-    constant(value="\"]]}]}")
 {% endif %}
+    constant(value="]]}")
 }
 
 ruleset(name="central_send_loki") {
@@ -53,7 +52,7 @@ ruleset(name="central_send_loki") {
 {% if rsyslog_client_cert_file %}
            tls.mycert="{{ rsyslog_client_cert_file }}" tls.myprivkey="{{ rsyslog_client_key_file }}"
 {% endif %}
-           template="central_loki" batch="off"{{ '' if rsyslog_backpressure | bool else ' queue.dequeueBatchSize="1"' }}
+           template="central_loki" batch="on" batch.format="lokirest" batch.maxSize="{{ rsyslog_loki_batch_max_size | int }}"
 {% set queue_filename = 'forward-loki' %}
 {% include '_queue.j2' +%}
 )

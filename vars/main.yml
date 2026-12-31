@@ -28,7 +28,9 @@ __rsyslog_runtime_cursor_dir: >-
      and (rsyslog_imjournal_state_file | dirname).startswith('/run/') }}
 __rsyslog_custom_interval: "{{ rsyslog_imjournal_ratelimit_interval | int != 600 }}"
 __rsyslog_custom_burst: "{{ rsyslog_imjournal_ratelimit_burst | int != 20000 }}"
-__rsyslog_journal_dropin: "{{ ansible_facts.os_family == 'RedHat' and (__rsyslog_custom_interval or __rsyslog_custom_burst) }}"
+__rsyslog_journal_dropin: >-
+  {{ ansible_facts.os_family == 'RedHat'
+     and (__rsyslog_custom_interval or __rsyslog_custom_burst or rsyslog_imjournal_persist_state_interval is not none) }}
 # A mapping takes precedence over a plain path listed in either inventory variable.
 __rsyslog_file_inputs: >-
   {{ (rsyslog_additional_files | select('mapping') | list)

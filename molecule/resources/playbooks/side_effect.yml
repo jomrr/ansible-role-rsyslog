@@ -21,6 +21,8 @@
   hosts: localhost
   connection: local
   gather_facts: false
+  vars_files:
+    - "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}/defaults/main.yml"
   tasks:
     - name: Check the TLS and TCP reference configurations
       ansible.builtin.import_tasks: ../tasks/compare_forwarding.yml
@@ -775,7 +777,6 @@
       vars:
         __rsyslog_traceback_file: "{{ playbook_dir | dirname }}/files/tracebacks.txt"
         rsyslog_additional_files: []
-        rsyslog_durable: true
         rsyslog_loki_timestamp: received
         rsyslog_local_rules: |
           if $programname != "relay-local" then stop

@@ -42,6 +42,11 @@ argument_specs:
           - Synchronize each imjournal cursor checkpoint to disk to protect it against corruption
             after a crash. A cursor on tmpfs remains volatile.
           - The durable forwarding mode also enables this setting.
+      rsyslog_imjournal_persist_state_interval:
+        type: int
+        description:
+          - Positive number of journal entries between cursor checkpoints. Defaults to 100
+            or the distribution setting on Red Hat.
       rsyslog_imjournal_ratelimit_interval:
         type: int
         default: 600
@@ -63,7 +68,7 @@ argument_specs:
           - loki
         default: tls
         description:
-          - Send RFC 5424 over TLS, TCP or mutually authenticated RELP, or post single records
+          - Send RFC 5424 over TLS, TCP or mutually authenticated RELP, or post records
             to the Loki HTTPS API.
       rsyslog_port:
         type: int
@@ -75,7 +80,19 @@ argument_specs:
         default: 30
         description:
           - Initial interval in seconds between attempts to resume a suspended forwarding
-            action. Retries remain unlimited.
+            action.
+      rsyslog_resume_retry_count:
+        type: int
+        default: -1
+        description:
+          - Retries for a suspended action. Use -1 to retry indefinitely. A finite limit
+            can discard messages during an outage.
+      rsyslog_relp_window_size:
+        type: int
+        default: 2
+        description:
+          - Maximum number of outstanding transactions on the outgoing RELP connection.
+            Use at least 2.
       rsyslog_keepalive:
         type: bool
         default: false
@@ -150,20 +167,68 @@ argument_specs:
         default: false
         description:
           - Forward synchronously and keep the backlog in the source journal and text files.
-            Mutually exclusive with rsyslog_durable.
+            Incompatible with durable queues and network listeners.
       rsyslog_durable:
         type: bool
         default: false
         description:
-          - Use a synchronous disk queue with one worker and a checkpoint per record. Synchronize
-            imjournal state writes to disk. Each durable action queue allows up to 2147483647
-            records, subject to rsyslog_queue_max_disk_space.
+          - Use a disk queue and synchronize imjournal state writes. The default queue keeps
+            records in memory and spills to disk under load.
+      rsyslog_queue_size:
+        type: int
+        description:
+          - Record limit per queue. The in-memory part of a disk-assisted queue defaults
+            to 1000 records.
+          - A durable queue defaults to 2147483647 records, subject to rsyslog_queue_max_disk_space.
       rsyslog_queue_max_disk_space:
         type: str
         default: 256m
         description:
           - Disk budget for a buffered forwarding queue. Supply a positive byte count or
             an rsyslog size such as 256m. Unused with backpressure.
+      rsyslog_queue_sync_files:
+        type: bool
+        description:
+          - Synchronize queue file writes to disk. Defaults to the value of rsyslog_durable.
+      rsyslog_queue_checkpoint_interval:
+        type: int
+        description:
+          - Disk queue updates between checkpoints. Defaults to 1 in durable mode and 0
+            (no periodic checkpoints) otherwise.
+      rsyslog_queue_worker_threads:
+        type: int
+        default: 1
+        description:
+          - Maximum forwarding workers per queue. Multiple workers can reorder messages.
+            Disk queues use one worker.
+      rsyslog_queue_dequeue_batch_size:
+        type: int
+        description:
+          - Records fetched per worker batch. Defaults to 1 for Loki and 128 for other transports.
+            Keep 1 for Loki before rsyslog 8.2608.
+      rsyslog_queue_save_on_shutdown:
+        type: bool
+        default: true
+        description:
+          - Persist remaining records from the memory queue to its disk spool on a clean
+            shutdown.
+      rsyslog_imfile_persist_state_interval:
+        type: int
+        default: 100
+        description:
+          - File records between position checkpoints. Zero saves the position only when
+            closing the file.
+      rsyslog_imfile_read_timeout:
+        type: int
+        default: 5
+        description:
+          - Seconds of inactivity before flushing a multiline record. Zero disables this
+            timeout.
+      rsyslog_imfile_max_submit_at_once:
+        type: int
+        description:
+          - Maximum file records per submission. Defaults to 1 with backpressure and 1024
+            otherwise.
       rsyslog_platform_files:
         type: list
         elements: path
@@ -186,15 +251,15 @@ argument_specs:
             an offset. Unparseable records retain the imfile read time.
           - The sssd format recognizes ordinary and asterisk-prefixed backtrace lines, including
             space-padded single-digit hours and optional microseconds.
-          - startmsg_regex is a POSIX extended expression matching the first line of each
-            multiline record. An idle record flushes after five seconds.
+          - startmsg_regex matches the first line of a multiline record using a POSIX extended
+            expression. See rsyslog_imfile_read_timeout.
       rsyslog_listeners:
         type: list
         elements: dict
         default: []
         description:
-          - Network inputs for a durable Loki receiver. Each input runs its own RainerScript
-            before forwarding.
+          - Network inputs for a Loki receiver with disk-assisted or durable buffering.
+            Each input runs its own RainerScript before forwarding.
         options:
           name:
             type: str
@@ -269,6 +334,12 @@ argument_specs:
         description:
           - Trusted RainerScript applied to local journal and file records after the forwarding
             filters.
+      rsyslog_loki_batch_max_size:
+        type: int
+        default: 100
+        description:
+          - Native omhttp limit per HTTPS request. The queue supplies only one record at
+            a time by default.
       rsyslog_loki_timestamp:
         type: str
         choices:

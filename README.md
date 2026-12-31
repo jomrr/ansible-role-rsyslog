@@ -139,6 +139,13 @@ Default:
 rsyslog_imjournal_fsync: false
 ```
 
+### `rsyslog_imjournal_persist_state_interval`
+
+Type: `int`. Required: `false`.
+
+Positive number of journal entries between cursor checkpoints. Defaults to 100
+or the distribution setting on Red Hat.
+
 ### `rsyslog_imjournal_ratelimit_interval`
 
 Type: `int`. Required: `false`.
@@ -169,8 +176,8 @@ rsyslog_imjournal_ratelimit_burst: 20000
 
 Type: `str`. Required: `false`.
 
-Send RFC 5424 over TLS, TCP or mutually authenticated RELP, or post single
-records to the Loki HTTPS API.
+Send RFC 5424 over TLS, TCP or mutually authenticated RELP, or post records to
+the Loki HTTPS API.
 
 Default:
 
@@ -190,12 +197,38 @@ for RELP and 3100 for Loki.
 Type: `int`. Required: `false`.
 
 Initial interval in seconds between attempts to resume a suspended forwarding
-action. Retries remain unlimited.
+action.
 
 Default:
 
 ```yaml
 rsyslog_resume_interval: 30
+```
+
+### `rsyslog_resume_retry_count`
+
+Type: `int`. Required: `false`.
+
+Retries for a suspended action. Use -1 to retry indefinitely. A finite limit can
+discard messages during an outage.
+
+Default:
+
+```yaml
+rsyslog_resume_retry_count: -1
+```
+
+### `rsyslog_relp_window_size`
+
+Type: `int`. Required: `false`.
+
+Maximum number of outstanding transactions on the outgoing RELP connection. Use
+at least 2.
+
+Default:
+
+```yaml
+rsyslog_relp_window_size: 2
 ```
 
 ### `rsyslog_keepalive`
@@ -326,7 +359,7 @@ rsyslog_excluded_programs: []
 Type: `bool`. Required: `false`.
 
 Forward synchronously and keep the backlog in the source journal and text files.
-Mutually exclusive with rsyslog_durable.
+Incompatible with durable queues and network listeners.
 
 Default:
 
@@ -338,15 +371,23 @@ rsyslog_backpressure: false
 
 Type: `bool`. Required: `false`.
 
-Use a synchronous disk queue with one worker and a checkpoint per record.
-Synchronize imjournal state writes to disk. Each durable action queue allows up
-to 2147483647 records, subject to rsyslog_queue_max_disk_space.
+Use a disk queue and synchronize imjournal state writes. The default queue keeps
+records in memory and spills to disk under load.
 
 Default:
 
 ```yaml
 rsyslog_durable: false
 ```
+
+### `rsyslog_queue_size`
+
+Type: `int`. Required: `false`.
+
+Record limit per queue. The in-memory part of a disk-assisted queue defaults to
+1000 records.
+A durable queue defaults to 2147483647 records, subject to
+rsyslog_queue_max_disk_space.
 
 ### `rsyslog_queue_max_disk_space`
 
@@ -360,6 +401,85 @@ Default:
 ```yaml
 rsyslog_queue_max_disk_space: 256m
 ```
+
+### `rsyslog_queue_sync_files`
+
+Type: `bool`. Required: `false`.
+
+Synchronize queue file writes to disk. Defaults to the value of rsyslog_durable.
+
+### `rsyslog_queue_checkpoint_interval`
+
+Type: `int`. Required: `false`.
+
+Disk queue updates between checkpoints. Defaults to 1 in durable mode and 0 (no
+periodic checkpoints) otherwise.
+
+### `rsyslog_queue_worker_threads`
+
+Type: `int`. Required: `false`.
+
+Maximum forwarding workers per queue. Multiple workers can reorder messages.
+Disk queues use one worker.
+
+Default:
+
+```yaml
+rsyslog_queue_worker_threads: 1
+```
+
+### `rsyslog_queue_dequeue_batch_size`
+
+Type: `int`. Required: `false`.
+
+Records fetched per worker batch. Defaults to 1 for Loki and 128 for other
+transports. Keep 1 for Loki before rsyslog 8.2608.
+
+### `rsyslog_queue_save_on_shutdown`
+
+Type: `bool`. Required: `false`.
+
+Persist remaining records from the memory queue to its disk spool on a clean
+shutdown.
+
+Default:
+
+```yaml
+rsyslog_queue_save_on_shutdown: true
+```
+
+### `rsyslog_imfile_persist_state_interval`
+
+Type: `int`. Required: `false`.
+
+File records between position checkpoints. Zero saves the position only when
+closing the file.
+
+Default:
+
+```yaml
+rsyslog_imfile_persist_state_interval: 100
+```
+
+### `rsyslog_imfile_read_timeout`
+
+Type: `int`. Required: `false`.
+
+Seconds of inactivity before flushing a multiline record. Zero disables this
+timeout.
+
+Default:
+
+```yaml
+rsyslog_imfile_read_timeout: 5
+```
+
+### `rsyslog_imfile_max_submit_at_once`
+
+Type: `int`. Required: `false`.
+
+Maximum file records per submission. Defaults to 1 with backpressure and 1024
+otherwise.
 
 ### `rsyslog_platform_files`
 
@@ -389,8 +509,8 @@ selects a top-level JSON key. timezone defaults to UTC for timestamps without an
 offset. Unparseable records retain the imfile read time.
 The sssd format recognizes ordinary and asterisk-prefixed backtrace lines,
 including space-padded single-digit hours and optional microseconds.
-startmsg_regex is a POSIX extended expression matching the first line of each
-multiline record. An idle record flushes after five seconds.
+startmsg_regex matches the first line of a multiline record using a POSIX
+extended expression. See rsyslog_imfile_read_timeout.
 
 Default:
 
@@ -402,8 +522,8 @@ rsyslog_additional_files: []
 
 Type: `list`. Required: `false`.
 
-Network inputs for a durable Loki receiver. Each input runs its own RainerScript
-before forwarding.
+Network inputs for a Loki receiver with disk-assisted or durable buffering. Each
+input runs its own RainerScript before forwarding.
 
 Default:
 
@@ -434,6 +554,19 @@ Default:
 
 ```yaml
 rsyslog_local_rules: ''
+```
+
+### `rsyslog_loki_batch_max_size`
+
+Type: `int`. Required: `false`.
+
+Native omhttp limit per HTTPS request. The queue supplies only one record at a
+time by default.
+
+Default:
+
+```yaml
+rsyslog_loki_batch_max_size: 100
 ```
 
 ### `rsyslog_loki_timestamp`
@@ -482,17 +615,20 @@ place.
 
 - Set `rsyslog_transport: relp` to send RFC 5424 records to one TLS endpoint on
   port 2514 by default. Supply both client PEM files. The sender checks the
-  server against rsyslog_permitted_peers and retries outages indefinitely. Use a
-  shared address for external failover. With rsyslog_backpressure, unread
-  records remain in the journal and files while the destination is unavailable.
-  RELP allows transactions in flight and reconnects may replay records.
-- Configure rsyslog_listeners together with `rsyslog_transport: loki`,
-  rsyslog_server and `rsyslog_durable: true`. Each listener runs its rules
-  synchronously before entering the shared forward-loki disk queue. A RELP
-  acknowledgement covers acceptance by the relay. The disk queue holds records
-  while Loki is offline. Once rsyslog_queue_max_disk_space is exhausted, records
-  can be lost even if acknowledged. Size the disk budget for the expected
-  outage.
+  server against rsyslog_permitted_peers and retries outages indefinitely by
+  default. Use a shared address for external failover. With
+  rsyslog_backpressure, unread records remain in the journal and files while the
+  destination is unavailable. RELP allows transactions in flight and reconnects
+  may replay records.
+- Configure rsyslog_listeners with `rsyslog_transport: loki` and rsyslog_server.
+  Leave rsyslog_backpressure disabled. Each listener runs its rules
+  synchronously and feeds the same forward-loki queue as local records. By
+  default it buffers in memory, spills to disk during an outage and saves
+  pending records on a clean shutdown. A RELP acknowledgement covers acceptance
+  by the relay. A crash can lose acknowledged records still in memory. Use
+  `rsyslog_durable: true` for a disk queue with synchronous checkpoints. Once
+  rsyslog_queue_max_disk_space is exhausted, records can be lost even if
+  acknowledged. Size the disk budget for the expected outage.
 - On rsyslog 8.2604.x, stopping the relay during a Loki outage can lose the HTTP
   transaction in flight, even after RELP acknowledgement and a synchronous disk
   write. Upstream fixed this in 8.2606.0. Receivers support 8.2604.0. Molecule
@@ -516,16 +652,18 @@ place.
   reported. Each listener inherits this setting unless its `loki_timestamp`
   selects `reported` or `received` for that input.
 - With rsyslog_backpressure enabled, rsyslog calls the forwarding action
-  synchronously. A suspended output retries indefinitely while the input waits.
-  The retained journal and original files hold the unread backlog. For Loki each
-  reader waits for one HTTPS request per line (batch="off"); request latency
+  synchronously. Keep rsyslog_resume_retry_count at -1 to retry indefinitely
+  while the input waits. The journal and files hold the unread backlog. For Loki
+  each reader waits for one HTTPS request per line by default. Request latency
   limits throughput. HTTP responses classified as permanent failures can still
   discard a record. TCP and TLS syslog have no receiver acknowledgement.
 - Backpressure sets the main queue to Direct. This keeps imjournal's single
   reader, its cursor file and the distribution's local rules. Other inputs using
   the default ruleset also execute synchronously. Red Hat local file writes
   following the forwarding rule can wait for the receiver. Selected file inputs
-  use explicit Direct rulesets and submit one line at a time.
+  use Direct rulesets and submit one record at a time by default. Increasing
+  rsyslog_imfile_max_submit_at_once or rsyslog_relp_window_size puts more
+  records in flight during a restart.
 - Set rsyslog_imjournal_ratelimit_interval to 0 so imjournal can catch up
   without discarding bursts. The journal must retain the entire outage plus
   catch-up time. A volatile journal and cursors under /run disappear at reboot.
@@ -554,52 +692,68 @@ place.
   retains its copies. Positions already lost when tmpfs was cleared cannot be
   recovered. Drain old forwarding spools before switching to synchronous
   forwarding.
-- Journal checkpoints normally leave up to PersistStateInterval minus one
-  completed entries since the last checkpoint. A crash between delivery and
-  checkpoint can replay additional records. Enable rsyslog_imjournal_fsync to
-  flush each cursor checkpoint to persistent storage even with backpressure.
-  This protects the cursor against corruption after a crash or power failure. A
-  cursor on tmpfs under /run still disappears at reboot. A stop with a line in
-  flight can advance the saved position past an unacknowledged line. The Loki
-  outage test writes 5000 journal records and 5000 file lines. It stops the
-  sender, checks successful service deactivation, starts it with the receiver
-  still offline and rotates the open file by renaming and creating a new file.
-  From systemd's stop request to successful deactivation, the Loki senders took
-  2.007 seconds on Fedora, 2.008 on AlmaLinux, 2.011 on openSUSE Leap and 2.006
-  on openSUSE Tumbleweed. Debian and Ubuntu each stopped in 1.003 seconds with a
-  suspended TLS action. Their configured repositories did not provide omhttp. On
-  all four Loki senders, the receiver got journal records 1 through 5000 and
-  file lines 2 through 5000 across both inodes, each in producer order without
-  duplicates. The first file line was in flight at shutdown. The spool directory
-  gained no forwarding files. Keep rotated files available until the reader
-  catches up. A restart after a rename can leave the unread tail outside a
-  monitored path.
-- Each durable forwarding queue uses queue.size=2147483647, the largest message
-  count rsyslog accepts. Its byte budget is rsyslog_queue_max_disk_space. The
-  first limit reached bounds each spool. Rsyslog may warn about the large count
-  when parsing the configuration.
-- The Loki transport posts one JSON record per HTTPS request to
-  /loki/api/v1/push. It verifies the receiver certificate against
-  rsyslog_ca_file or the distribution bundle and checks the hostname against
-  rsyslog_server. Client certificates are optional. Each stream uses the short
-  host name, full app name and numeric severity. Its decimal timestamp is Unix
-  epoch nanoseconds, using the parsed file event time or timereported,
-  preserving up to nine fractional digits.
-- Loki uses batch="off" because omhttp can replay only the last record of a
-  failed batch (rsyslog issue 2420). Transport errors, HTTP 429 and server
-  errors suspend the action and are retried indefinitely in queue order.
-  Redirects and other client errors are permanent. A lost HTTP acknowledgement
-  can result in duplicate delivery.
+- rsyslog_imjournal_persist_state_interval and
+  rsyslog_imfile_persist_state_interval control how often each reader saves its
+  position. Up to the journal checkpoint interval minus one completed entries
+  can follow the last saved cursor. A crash between delivery and checkpoint can
+  replay additional records. Enable rsyslog_imjournal_fsync to flush each cursor
+  checkpoint to persistent storage even with backpressure. This protects the
+  cursor against corruption after a crash or power failure. A cursor on tmpfs
+  under /run still disappears at reboot. A stop with a line in flight can
+  advance the saved position past an unacknowledged line. The Loki outage test
+  writes 5000 journal records and 5000 file lines. It stops the sender, checks
+  successful service deactivation, starts it with the receiver still offline and
+  rotates the open file by renaming and creating a new file. From systemd's stop
+  request to successful deactivation, the Loki senders took 2.007 seconds on
+  Fedora, 2.008 on AlmaLinux, 2.011 on openSUSE Leap and 2.006 on openSUSE
+  Tumbleweed. Debian and Ubuntu each stopped in 1.003 seconds with a suspended
+  TLS action. Their configured repositories did not provide omhttp. On all four
+  Loki senders, the receiver got journal records 1 through 5000 and file lines 2
+  through 5000 across both inodes, each in producer order without duplicates.
+  The first file line was in flight at shutdown. The spool directory gained no
+  forwarding files. Keep rotated files available until the reader catches up. A
+  restart after a rename can leave the unread tail outside a monitored path.
+- Upgrading a forwarding host can restart rsyslog once because the configuration
+  now lists the queue and file input defaults explicitly. The effective defaults
+  stay the same.
+- rsyslog_queue_size limits the in-memory part of each disk-assisted queue.
+  Rsyslog starts spilling records before the memory limit is reached. Keep
+  rsyslog_queue_save_on_shutdown enabled to save the remainder at shutdown. For
+  durable queues rsyslog_queue_size defaults to 2147483647, the largest message
+  count rsyslog accepts. The first limit reached, record count or
+  rsyslog_queue_max_disk_space, bounds each durable spool. Rsyslog may warn
+  about the large count when parsing the configuration.
+- The Loki transport posts JSON to /loki/api/v1/push over HTTPS. It verifies the
+  receiver certificate against rsyslog_ca_file or the distribution bundle and
+  checks the hostname against rsyslog_server. Client certificates are optional.
+  Each stream uses the short host name, full app name and numeric severity. Its
+  decimal timestamp is Unix epoch nanoseconds, using the parsed file event time
+  or timereported, preserving up to nine fractional digits.
+- **Only configure multiple records per Loki request on rsyslog 8.2608 or
+  later.** Before 8.2608, if Loki rejects a multi-record request with HTTP 400,
+  rsyslog also discards subsequent messages. Keep the default
+  `rsyslog_queue_dequeue_batch_size: 1` for Loki on older versions. Each request
+  contains at most one worker batch, capped by rsyslog_loki_batch_max_size
+  (omhttp default 100). On 8.2608 and later, set
+  `rsyslog_queue_dequeue_batch_size: 32` to send up to 32 records per request.
+  Backpressure submits one record at a time. For single-record requests keep the
+  queue batch size at 1. Setting omhttp's own batch.maxSize to 1 can cause
+  duplicate requests on 8.2604.
+- Transport errors, HTTP 429 and server errors suspend the action. By default
+  rsyslog retries indefinitely with one worker. Redirects and other client
+  errors are permanent. A lost HTTP acknowledgement can result in duplicate
+  delivery.
 - Drain forwarding queues before switching transports. Loki uses forward-loki
   and RELP uses forward-relp. The forward and forward-event spools belong to
   omfwd. Pending messages are not migrated between transports.
-- Set rsyslog_durable to true to use a disk queue with one worker, synchronous
-  writes and a checkpoint for each record. This trades throughput for crash
-  resilience. It also synchronizes imjournal state-file writes at the configured
-  persistence interval. On Red Hat the role restores the distribution's original
-  imjournal FSync setting when both rsyslog_durable and rsyslog_imjournal_fsync
-  are false. The default queue is memory-backed with disk assistance. Both modes
-  use rsyslog_queue_max_disk_space per queue.
+- With rsyslog_durable enabled, rsyslog_queue_sync_files defaults to true and
+  rsyslog_queue_checkpoint_interval to 1. Disabling synchronization or spacing
+  checkpoints further apart reduces writes at the cost of crash resilience.
+  Increasing rsyslog_queue_worker_threads for the memory queue can change
+  delivery order. Disk queues use one worker. Durable mode also synchronizes
+  imjournal state-file writes at the configured persistence interval. On Red Hat
+  the role restores the distribution's original imjournal FSync setting when
+  both rsyslog_durable and rsyslog_imjournal_fsync are false.
 - TCP keepalive is off by default. With 60 seconds of idle time, a 15-second
   interval and 4 unanswered probes, Linux can detect an unreachable peer on an
   idle forwarding connection in about 2 minutes. Subsequent delivery uses
@@ -641,8 +795,8 @@ place.
   the same sender tag. For example, `/var/log/sssd/*.log` can use `sssd`.
 - Set startmsg_regex on a file input to a POSIX extended expression matching the
   first line of each record. imfile groups following lines until the next match
-  or five seconds of inactivity. The entire record must fit within the sender
-  and receiver message size limits.
+  or rsyslog_imfile_read_timeout seconds of inactivity (default 5). The entire
+  record must fit within the sender and receiver message size limits.
 - With rsyslog_listeners configured, the receiver preserves line breaks and tabs
   in each Loki entry. The parser settings apply to the entire rsyslog process.
   Other inputs using the syslog parser also retain control characters and
@@ -747,7 +901,6 @@ place.
     - role: jomrr.rsyslog
       rsyslog_transport: loki
       rsyslog_server: loki.example.org
-      rsyslog_durable: true
       rsyslog_loki_timestamp: received
       rsyslog_lookup_tables:
         - name: sites
@@ -863,7 +1016,7 @@ place.
 - [RELP input](https://docs.rsyslog.com/doc/configuration/modules/imrelp.html)
 - [librelp OpenSSL socket ownership fix](https://github.com/rsyslog/librelp/pull/292)
 - [librelp TLS fixes](https://github.com/rsyslog/librelp/blob/main/ChangeLog)
-- [Batch retry behavior](https://github.com/rsyslog/rsyslog/issues/2420)
+- [omhttp handling of permanent failures in rsyslog 8.2608](https://github.com/rsyslog/rsyslog/blob/v8.2608.0/ChangeLog#L215-L220)
 - [Syslog over TCP](https://www.rfc-editor.org/rfc/rfc6587.html)
 
 ## Author

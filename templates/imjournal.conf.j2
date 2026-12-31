@@ -1,6 +1,9 @@
 {{ ansible_managed | comment(prefix_count=0, postfix_count=0) }}
 # file: {{ template_destpath }}
 
+{% if rsyslog_imjournal_persist_state_interval is not none %}
+$imjournalPersistStateInterval {{ rsyslog_imjournal_persist_state_interval | int }}
+{% endif %}
 {% if __rsyslog_custom_interval %}
 $imjournalRatelimitInterval {{ rsyslog_imjournal_ratelimit_interval | int }}
 {% endif %}

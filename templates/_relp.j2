@@ -4,7 +4,7 @@ template(name="central_protocol" type="string"
 
 ruleset(name="central_send_relp") {
     action(type="omrelp" target="{{ rsyslog_server }}" port="{{ rsyslog_port }}"
-           template="central_protocol" windowSize="2"
+           template="central_protocol" windowSize="{{ rsyslog_relp_window_size | int }}"
            tls="on" tls.authMode="name" tls.permittedPeer={{ rsyslog_permitted_peers | to_json }}
            tls.caCert="{{ rsyslog_ca_file | default(__rsyslog_ca_bundle, true) }}"
            tls.myCert="{{ rsyslog_client_cert_file }}" tls.myPrivKey="{{ rsyslog_client_key_file }}"

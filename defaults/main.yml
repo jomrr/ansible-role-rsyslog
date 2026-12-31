@@ -25,6 +25,9 @@ rsyslog_imjournal_state_file: ''
 # Synchronize each journal cursor checkpoint on persistent storage.
 rsyslog_imjournal_fsync: false
 
+# Journal records per cursor checkpoint. Keep the distribution setting on Red Hat.
+rsyslog_imjournal_persist_state_interval: "{{ none if ansible_facts.os_family | default('') == 'RedHat' else 100 }}"
+
 # Journal input rate-limit window in seconds, with zero disabling the limit.
 rsyslog_imjournal_ratelimit_interval: 600
 
@@ -44,6 +47,12 @@ rsyslog_port: "{{ {'tls': 6514, 'tcp': 514, 'relp': 2514, 'loki': 3100}[rsyslog_
 
 # Initial retry interval in seconds for suspended forwarding actions.
 rsyslog_resume_interval: 30
+
+# Retry a suspended forwarding action this many times, or indefinitely with -1.
+rsyslog_resume_retry_count: -1
+
+# Maximum number of unacknowledged RELP transactions in flight.
+rsyslog_relp_window_size: 2
 
 # Enable TCP keepalive on the TLS or plain TCP forwarding socket.
 rsyslog_keepalive: false
@@ -88,15 +97,42 @@ rsyslog_excluded_programs: []
 # Read journal and file records synchronously while the forwarding action retries.
 rsyslog_backpressure: false
 
-# Synchronize each forwarding queue checkpoint and imjournal state write to disk.
+# Use a disk queue with synchronous checkpoints by default and synchronize imjournal.
 rsyslog_durable: false
+
+# Record limit for the disk queue or the in-memory part of a disk-assisted queue.
+rsyslog_queue_size: "{{ 2147483647 if rsyslog_durable | bool else 1000 }}"
 
 # Disk budget for the forwarding action queue in rsyslog size units.
 rsyslog_queue_max_disk_space: 256m
 
+# Synchronize queue file writes to disk.
+rsyslog_queue_sync_files: "{{ rsyslog_durable | bool }}"
+
+# Disk queue updates per checkpoint. Zero disables periodic checkpoints.
+rsyslog_queue_checkpoint_interval: "{{ 1 if rsyslog_durable | bool else 0 }}"
+
+# Maximum number of forwarding workers per queue.
+rsyslog_queue_worker_threads: 1
+
+# Records per worker batch. Loki sends one per request by default.
+rsyslog_queue_dequeue_batch_size: "{{ 1 if rsyslog_transport == 'loki' else 128 }}"
+
+# Save the remaining in-memory records to the spool on a clean shutdown.
+rsyslog_queue_save_on_shutdown: true
+
 # ------------------------------------------------------------------------------
 # Text file inputs
 # ------------------------------------------------------------------------------
+
+# File records per position checkpoint. Zero saves the position only on close.
+rsyslog_imfile_persist_state_interval: 100
+
+# Idle seconds before flushing a multiline record. Zero disables the timeout.
+rsyslog_imfile_read_timeout: 5
+
+# File records per submission. Backpressure submits one record at a time by default.
+rsyslog_imfile_max_submit_at_once: "{{ 1 if rsyslog_backpressure | bool else 1024 }}"
 
 # Platform-specific text log paths or glob patterns selected in inventory.
 rsyslog_platform_files: []
@@ -126,6 +162,9 @@ rsyslog_lookup_tables: []
 
 # RainerScript applied to the host's own journal and file records before forwarding.
 rsyslog_local_rules: ''
+
+# Native omhttp request limit. The queue supplies just one record by default.
+rsyslog_loki_batch_max_size: 100
 
 # Default Loki timestamp for local records and listeners without a loki_timestamp override.
 # Choices: reported, received
