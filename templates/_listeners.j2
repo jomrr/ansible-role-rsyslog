@@ -1,7 +1,9 @@
 {% set modules = {'relp': 'imrelp', 'tls': 'imtcp', 'udp': 'imudp'} %}
 {% for transport in rsyslog_listeners | map(attribute='transport') | unique %}
 {% if transport == 'relp' %}
-module(load="imrelp" tls.tlslib="openssl")
+{% set relp = rsyslog_listeners | selectattr('transport', 'equalto', 'relp') %}
+{% set peer_lists = relp | map(attribute='permitted_peers', default=[]) %}
+module(load="imrelp" tls.tlslib="{{ 'openssl' if [] in peer_lists else 'gnutls' }}")
 {% else %}
 module(load="{{ modules[transport] }}")
 {% endif %}

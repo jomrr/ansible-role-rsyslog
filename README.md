@@ -47,9 +47,13 @@ accept RELP over TLS, syslog over TLS and UDP syslog on separate listeners.
   its service identity and administrators. Configure the receiver to require
   client certificates and authorize the intended senders.
 - RELP uses rsyslog-relp on Debian and Red Hat systems and rsyslog-module-relp
-  on openSUSE. RELP listeners use librelp with OpenSSL support so each listener
-  can enforce its own client certificate policy. Provision the listener keys,
-  open the required ports and configure SELinux before enabling the inputs.
+  on openSUSE. RELP listeners use GnuTLS when every RELP listener restricts
+  client names with permitted_peers. Otherwise imrelp uses OpenSSL for all RELP
+  listeners on that host. This supports optional client certificates and avoids
+  a certificate validation bug in the GnuTLS certvalid mode of librelp before
+  1.14.0. With OpenSSL, use librelp 1.13.0 or later to prevent a double close
+  from disrupting disk queue reads. Provision the listener keys, open the
+  required ports and configure SELinux before enabling the inputs.
 - Loki forwarding requires rsyslog 8.2604.0 or later with omhttp for HTTP 429
   handling. Fedora, AlmaLinux and openSUSE include the module in rsyslog. On
   Debian and Ubuntu the role installs rsyslog-http from configured sources if
@@ -180,6 +184,19 @@ Type: `int`. Required: `false`.
 
 Override the destination port. The default is 6514 for TLS, 514 for TCP, 2514
 for RELP and 3100 for Loki.
+
+### `rsyslog_resume_interval`
+
+Type: `int`. Required: `false`.
+
+Initial interval in seconds between attempts to resume a suspended forwarding
+action. Retries remain unlimited.
+
+Default:
+
+```yaml
+rsyslog_resume_interval: 30
+```
 
 ### `rsyslog_keepalive`
 
@@ -833,6 +850,8 @@ place.
 - [Transactional queue shutdown fix in rsyslog 8.2606.0](https://github.com/rsyslog/rsyslog/blob/v8.2606.0/ChangeLog)
 - [RELP output](https://docs.rsyslog.com/doc/configuration/modules/omrelp.html)
 - [RELP input](https://docs.rsyslog.com/doc/configuration/modules/imrelp.html)
+- [librelp OpenSSL socket ownership fix](https://github.com/rsyslog/librelp/pull/292)
+- [librelp TLS fixes](https://github.com/rsyslog/librelp/blob/main/ChangeLog)
 - [Batch retry behavior](https://github.com/rsyslog/rsyslog/issues/2420)
 - [Syslog over TCP](https://www.rfc-editor.org/rfc/rfc6587.html)
 

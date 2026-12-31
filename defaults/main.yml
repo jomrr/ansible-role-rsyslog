@@ -42,6 +42,9 @@ rsyslog_transport: tls
 # Destination port, defaulting to the standard port for the selected transport.
 rsyslog_port: "{{ {'tls': 6514, 'tcp': 514, 'relp': 2514, 'loki': 3100}[rsyslog_transport] }}"
 
+# Initial retry interval in seconds for suspended forwarding actions.
+rsyslog_resume_interval: 30
+
 # Enable TCP keepalive on the TLS or plain TCP forwarding socket.
 rsyslog_keepalive: false
 

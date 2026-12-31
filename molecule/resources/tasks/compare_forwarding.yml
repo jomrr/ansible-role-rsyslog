@@ -19,6 +19,7 @@
       rsyslog_port: "{{ 6514 if __rsyslog_protocol == 'tls' else 514 }}"
       rsyslog_permitted_peers: [collector.example.test]
       rsyslog_keepalive: false
+      rsyslog_resume_interval: 30
       rsyslog_min_severity: info
       rsyslog_ca_file: ''
       rsyslog_client_cert_file: ''

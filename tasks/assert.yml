@@ -80,8 +80,9 @@
           - rsyslog_server is match('^[A-Za-z0-9:][A-Za-z0-9.:-]*\Z')
           - rsyslog_port | int >= 1
           - rsyslog_port | int <= 65535
+          - rsyslog_resume_interval | int > 0
           - rsyslog_backpressure | bool or rsyslog_queue_max_disk_space is match('^[1-9][0-9]*[kKmMgGtT]?\Z')
-        fail_msg: Supply a receiver address, a port from 1 to 65535 and a positive queue size such as 256m.
+        fail_msg: Supply a receiver address, a port from 1 to 65535, a positive retry interval and a positive queue size such as 256m.
         quiet: true
 
     - name: assert | Check TCP keepalive settings

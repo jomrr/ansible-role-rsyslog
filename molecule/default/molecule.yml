@@ -23,6 +23,7 @@ provisioner:
     group_vars:
       all:
         ansible_podman_mount_detection: false
+        rsyslog_resume_interval: 1
   log: true
   playbooks:
     prepare: "../resources/playbooks/receivers.yml"

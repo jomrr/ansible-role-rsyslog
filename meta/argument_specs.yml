@@ -70,6 +70,12 @@ argument_specs:
         description:
           - Override the destination port. The default is 6514 for TLS, 514 for TCP, 2514
             for RELP and 3100 for Loki.
+      rsyslog_resume_interval:
+        type: int
+        default: 30
+        description:
+          - Initial interval in seconds between attempts to resume a suspended forwarding
+            action. Retries remain unlimited.
       rsyslog_keepalive:
         type: bool
         default: false

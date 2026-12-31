@@ -63,7 +63,7 @@
   ansible.builtin.wait_for:
     path: /run/molecule-loki-file.jsonl
     search_regex: relay-accepted
-    timeout: 90
+    timeout: 15
 
 - name: Send syslog over TLS without a client certificate on the optional listener
   ansible.builtin.command:
@@ -90,13 +90,17 @@
   failed_when: __rsyslog_local_input.rc != 0
 
 - name: Verify the separate routes at Loki
-  ansible.builtin.wait_for:
-    path: /run/molecule-loki-file.jsonl
-    search_regex: 'molecule-loki-file-{{ __rsyslog_route }}.*relay-{{ __rsyslog_route }}'
-    timeout: 30
-  loop: [tls, udp, local]
-  loop_control:
-    loop_var: __rsyslog_route
+  vars:
+    __rsyslog_routes: "{{ __rsyslog_route_log.content | b64decode }}"
+  ansible.builtin.slurp:
+    src: /run/molecule-loki-file.jsonl
+  register: __rsyslog_route_log
+  until:
+    - __rsyslog_routes is search('molecule-loki-file-tls.*relay-tls')
+    - __rsyslog_routes is search('molecule-loki-file-udp.*relay-udp')
+    - __rsyslog_routes is search('molecule-loki-file-local.*relay-local')
+  retries: 10
+  delay: 1
 
 - name: Take the single RELP destination offline
   become: true
@@ -164,13 +168,16 @@
     state: started
 
 - name: Wait for both sources to catch up
-  ansible.builtin.wait_for:
-    path: /run/molecule-loki-file.jsonl
-    search_regex: "{{ __rsyslog_marker }}"
-    timeout: 90
-  loop: [relay-backlog-3, 'ValueError: two']
-  loop_control:
-    loop_var: __rsyslog_marker
+  vars:
+    __rsyslog_log: "{{ __rsyslog_relay_log.content | b64decode }}"
+  ansible.builtin.slurp:
+    src: /run/molecule-loki-file.jsonl
+  register: __rsyslog_relay_log
+  until:
+    - "'relay-backlog-3' in __rsyslog_log"
+    - "'ValueError: two' in __rsyslog_log"
+  retries: 30
+  delay: 1
 
 - name: Stop the independent sender
   become: true
@@ -178,11 +185,6 @@
   ansible.builtin.systemd_service:
     name: molecule-relp-sender.service
     state: stopped
-
-- name: Read the Loki entries
-  ansible.builtin.slurp:
-    src: /run/molecule-loki-file.jsonl
-  register: __rsyslog_relay_log
 
 - name: Verify reception time, inventory labels and metadata, journal order and one entry per traceback
   vars:

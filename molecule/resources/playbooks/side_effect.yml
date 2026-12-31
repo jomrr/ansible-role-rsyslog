@@ -131,7 +131,7 @@
 
 - name: Verify a finite journal input rate limit
   hosts: all
-  gather_facts: true
+  gather_facts: false
   vars:
     rsyslog_server: "{{ '' if ansible_facts.os_family == 'RedHat' else 'rsyslog-collector.test' }}"
     rsyslog_imjournal_ratelimit_interval: 300
@@ -172,7 +172,7 @@
 
 - name: Verify mutual TLS and an independent certificate identity
   hosts: all
-  gather_facts: true
+  gather_facts: false
   vars:
     rsyslog_server: 127.0.0.1
     rsyslog_port: 16514
@@ -540,7 +540,7 @@
 
 - name: Replay a durable TLS queue through a receiver outage
   hosts: all
-  gather_facts: true
+  gather_facts: false
   become: true
   become_user: root
   vars:
@@ -555,7 +555,7 @@
 
 - name: Configure a synchronous RELP sender for the loopback relay
   hosts: all
-  gather_facts: true
+  gather_facts: false
   vars:
     rsyslog_server: rsyslog-collector.test
     rsyslog_transport: relp
@@ -583,7 +583,7 @@
 
 - name: Exercise Loki forwarding with the modules supplied by configured repositories
   hosts: all
-  gather_facts: true
+  gather_facts: false
   vars:
     rsyslog_server: rsyslog-collector.test
     rsyslog_transport: loki
