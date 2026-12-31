@@ -122,6 +122,18 @@
   ansible.builtin.import_tasks: forward.yml
   when: __rsyslog_forwarding
 
+- name: Remove lookup tables retired from the forwarding configuration
+  become: true
+  become_user: root
+  ansible.builtin.file:
+    path: "/etc/rsyslog.d/central-lookup-{{ __rsyslog_old_table }}.json"
+    state: absent
+  loop: >-
+    {{ __rsyslog_previous_forwarding_config | regex_findall('file="/etc/rsyslog[.]d/central-lookup-([A-Za-z0-9_]+)[.]json"')
+       | difference(rsyslog_lookup_tables | map(attribute='name') | list if __rsyslog_forwarding else []) }}
+  loop_control:
+    loop_var: __rsyslog_old_table
+
 - name: Remove unused rsyslog drop-ins and validation helper
   become: true
   become_user: root

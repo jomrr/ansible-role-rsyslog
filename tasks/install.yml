@@ -13,6 +13,15 @@
     state: present
     policy_rc_d: "{{ __rsyslog_policy_rc_d | default(omit) }}"
 
+- name: install | Install RELP input and output modules
+  become: true
+  become_user: root
+  ansible.builtin.package:
+    name: "{{ __rsyslog_relp_package }}"
+    state: present
+    policy_rc_d: "{{ __rsyslog_policy_rc_d | default(omit) }}"
+  when: (__rsyslog_forwarding and rsyslog_transport == 'relp') or 'relp' in rsyslog_listeners | map(attribute='transport')
+
 - name: install | Provide the Loki HTTP output module
   when: __rsyslog_forwarding and rsyslog_transport == 'loki'
   block:

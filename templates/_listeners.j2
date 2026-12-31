@@ -1,0 +1,44 @@
+{% set modules = {'relp': 'imrelp', 'tls': 'imtcp', 'udp': 'imudp'} %}
+{% for transport in rsyslog_listeners | map(attribute='transport') | unique %}
+{% if transport == 'relp' %}
+module(load="imrelp" tls.tlslib="openssl")
+{% else %}
+module(load="{{ modules[transport] }}")
+{% endif %}
+{% endfor %}
+{% for listener in rsyslog_listeners %}
+
+ruleset(name="central_in_{{ listener.name }}" queue.type="Direct") {
+{% if listener.rules is defined %}
+{{ listener.rules | trim | indent(4, true) }}
+{% endif %}
+    set $!central_timestamp = exec_template("central_original_time");
+    call central_send_loki
+}
+{% set peers = listener.permitted_peers | default([]) %}
+{% set verify = listener.require_client_cert | default(true) | bool %}
+input(type="{{ modules[listener.transport] }}" address="{{ listener.address }}" port="{{ listener.port }}"
+{% if listener.transport == 'relp' %}
+      tls="on" tls.myCert="{{ listener.cert_file }}" tls.myPrivKey="{{ listener.key_file }}"
+{% if verify %}
+      tls.caCert="{{ listener.ca_file | default(__rsyslog_ca_bundle, true) }}"
+      tls.authMode="{{ 'name' if peers else 'certvalid' }}"
+{% if peers %}
+      tls.permittedPeer={{ peers | to_json }}
+{% endif %}
+{% endif %}
+{% elif listener.transport == 'tls' %}
+      StreamDriver.Name="gtls" StreamDriver.Mode="1"
+      StreamDriver.CertFile="{{ listener.cert_file }}" StreamDriver.KeyFile="{{ listener.key_file }}"
+      StreamDriver.CAFile="{{ listener.ca_file | default(__rsyslog_ca_bundle, true) }}"
+{% if verify %}
+      StreamDriver.AuthMode="{{ 'x509/name' if peers else 'x509/certvalid' }}"
+{% if peers %}
+      PermittedPeer={{ peers | to_json }}
+{% endif %}
+{% else %}
+      StreamDriver.AuthMode="anon"
+{% endif %}
+{% endif %}
+      ruleset="central_in_{{ listener.name }}")
+{% endfor %}

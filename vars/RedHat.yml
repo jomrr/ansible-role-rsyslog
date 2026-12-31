@@ -3,6 +3,7 @@
 # file: vars/RedHat.yml
 
 __rsyslog_tls_package: rsyslog-gnutls
+__rsyslog_relp_package: rsyslog-relp
 __rsyslog_ca_bundle: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
 __rsyslog_state_directory: /var/lib/rsyslog/central
 __rsyslog_state_owner: root

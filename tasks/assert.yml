@@ -19,6 +19,58 @@
     fail_msg: Choose one buffering mode and supply an absolute journal cursor file path or an empty string.
     quiet: true
 
+- name: assert | Require a durable Loki output for network inputs
+  ansible.builtin.assert:
+    that:
+      - __rsyslog_forwarding and rsyslog_transport == 'loki' and rsyslog_durable | bool
+      - rsyslog_listeners | map(attribute='name') | unique | length == rsyslog_listeners | length
+    fail_msg: Give each listener a unique name and configure rsyslog_server with the Loki transport and durable buffering.
+    quiet: true
+  when: rsyslog_listeners | length > 0
+
+- name: assert | Check listener names and endpoints
+  ansible.builtin.assert:
+    that:
+      - __rsyslog_listener.name is match('^[A-Za-z0-9_]+\Z')
+      - __rsyslog_listener.address is match('^[A-Fa-f0-9:.]+\Z')
+      - 1 <= __rsyslog_listener.port | int <= 65535
+      - __rsyslog_listener.transport != 'udp' or __rsyslog_listener.keys() | difference(['name', 'transport', 'address', 'port', 'rules']) | length == 0
+    fail_msg: Use a listener identifier, a local IP and a port from 1 to 65535. UDP accepts no TLS settings.
+    quiet: true
+  loop: "{{ rsyslog_listeners }}"
+  loop_control:
+    loop_var: __rsyslog_listener
+    label: "{{ __rsyslog_listener.name }}"
+
+- name: assert | Check listener credentials and client identities
+  ansible.builtin.assert:
+    that:
+      - __rsyslog_listener.cert_file | default('') is match('^/[-A-Za-z0-9_./+]+\Z')
+      - __rsyslog_listener.key_file | default('') is match('^/[-A-Za-z0-9_./+]+\Z')
+      - __rsyslog_listener.ca_file | default('') is match('^(/[-A-Za-z0-9_./+]+)?\Z')
+      - __rsyslog_listener.require_client_cert | default(true) | bool or not __rsyslog_listener.permitted_peers | default([])
+      - __rsyslog_listener.permitted_peers | default([]) | reject('match', '^(\*\.)?[A-Za-z0-9:][A-Za-z0-9.:-]*\Z') | list | length == 0
+    fail_msg: Supply absolute certificate and key paths. Permitted peers require client authentication.
+    quiet: true
+  loop: "{{ rsyslog_listeners | rejectattr('transport', 'equalto', 'udp') }}"
+  loop_control:
+    loop_var: __rsyslog_listener
+    label: "{{ __rsyslog_listener.name }}"
+
+- name: assert | Check lookup table names and string entries
+  ansible.builtin.assert:
+    that:
+      - rsyslog_lookup_tables | map(attribute='name') | unique | length == rsyslog_lookup_tables | length
+      - __rsyslog_table.name is match('^[A-Za-z0-9_]+\Z')
+      - __rsyslog_table.entries.keys() | reject('string') | list | length == 0
+      - __rsyslog_table.entries.values() | reject('string') | list | length == 0
+    fail_msg: Give each lookup table a unique identifier and use strings for keys and values.
+    quiet: true
+  loop: "{{ rsyslog_lookup_tables }}"
+  loop_control:
+    loop_var: __rsyslog_table
+    label: "{{ __rsyslog_table.name }}"
+
 - name: assert | Check forwarding settings
   when: __rsyslog_forwarding
   block:
@@ -49,23 +101,27 @@
           - rsyslog_permitted_peers | reject('match', '^(\*\.)?[A-Za-z0-9:][A-Za-z0-9.:-]*\Z') | list | length == 0
         fail_msg: Supply permitted syslog receiver certificate names.
         quiet: true
-      when: rsyslog_transport == 'tls'
+      when: rsyslog_transport in ['tls', 'relp']
 
     - name: assert | Check certificate paths
       ansible.builtin.assert:
         that:
           - (rsyslog_client_cert_file == '') == (rsyslog_client_key_file == '')
+          - rsyslog_transport != 'relp' or rsyslog_client_cert_file != ''
           - >-
             [rsyslog_ca_file, rsyslog_client_cert_file, rsyslog_client_key_file]
             | reject('equalto', '') | reject('match', '^/[-A-Za-z0-9_./+]+\Z') | list | length == 0
-        fail_msg: Supply absolute PEM paths. Mutual TLS requires both the client certificate and its key.
+        fail_msg: Supply absolute PEM paths. RELP requires both the client certificate and its key.
         quiet: true
-      when: rsyslog_transport in ['tls', 'loki']
+      when: rsyslog_transport in ['tls', 'relp', 'loki']
 
     - name: assert | Check text log paths, tags and facilities
       ansible.builtin.assert:
         that:
-          - __rsyslog_input.keys() | difference(['path', 'tag', 'facility', 'timestamp']) | length == 0
+          - __rsyslog_input.keys() | difference(['path', 'tag', 'facility', 'timestamp', 'startmsg_regex']) | length == 0
+          - >-
+            __rsyslog_input.startmsg_regex is undefined or (__rsyslog_input.startmsg_regex is string
+            and __rsyslog_input.startmsg_regex is match('^[^\x00-\x1f\x7f]+\Z'))
           - __rsyslog_input.path is defined and __rsyslog_input.path is string
           - __rsyslog_input.path is match('^(?:/(?:[-A-Za-z0-9_.+*?]|\[[!^]?[-A-Za-z0-9_.+]+\])+)+\Z')
           - __rsyslog_input.tag is undefined or (__rsyslog_input.tag is string and __rsyslog_input.tag is match('^[-A-Za-z0-9_.+]+:?\Z'))

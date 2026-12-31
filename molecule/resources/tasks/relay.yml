@@ -1,0 +1,203 @@
+---
+# role: rsyslog
+# file: molecule/resources/tasks/relay.yml
+
+- name: Configure the three network transports with one durable Loki output
+  ansible.builtin.include_role:
+    name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+- name: Activate the listeners
+  ansible.builtin.meta: flush_handlers
+
+- name: Stop Loki before submitting the RELP transactions
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: molecule-loki-receiver.service
+    state: stopped
+
+- name: Check RELP acknowledgements for authorized, missing and disallowed client identities
+  become: true
+  become_user: root
+  vars:
+    __rsyslog_offer: "relp_version=0\ncommands=syslog"
+    __rsyslog_event: '<14>1 2020-04-05T05:02:03Z host probe 5 - - relay-{{ __rsyslog_peer.name }}'
+  ansible.builtin.command:
+    cmd: >-
+      timeout 10 openssl s_client -connect 127.0.0.1:{{ __rsyslog_peer.port }} -quiet -ignore_unexpected_eof
+      -verify_return_error -verify_hostname localhost -CAfile /run/rsyslog-collector.crt
+      {{ '' if __rsyslog_peer.name == 'missing' else '-cert /run/rsyslog-client.crt -key /run/rsyslog-client.key' }}
+    stdin: |
+      1 open {{ __rsyslog_offer | length }} {{ __rsyslog_offer }}
+      2 syslog {{ __rsyslog_event | length }} {{ __rsyslog_event }}
+      3 close 0
+  register: __rsyslog_response
+  changed_when: "'2 rsp 6 200 OK' in __rsyslog_response.stdout"
+  failed_when: >-
+    __rsyslog_response.rc not in [0, 1] or
+    'verify return:1' not in __rsyslog_response.stderr or
+    ('2 rsp 6 200 OK' in __rsyslog_response.stdout) != (__rsyslog_peer.name == 'accepted')
+  loop:
+    - { name: accepted, port: 2514 }
+    - { name: missing, port: 2514 }
+    - { name: forbidden, port: 12514 }
+  loop_control:
+    loop_var: __rsyslog_peer
+
+- name: Restart the receiver after acknowledgement while Loki remains offline
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: rsyslog.service
+    state: restarted
+  when: __rsyslog_version.stdout.split()[1] is version('8.2606.0', '>=')
+
+- name: Restore Loki
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: molecule-loki-receiver.service
+    state: started
+
+- name: Verify delivery of the acknowledged record after the Loki outage
+  ansible.builtin.wait_for:
+    path: /run/molecule-loki-file.jsonl
+    search_regex: relay-accepted
+    timeout: 90
+
+- name: Send syslog over TLS without a client certificate on the optional listener
+  ansible.builtin.command:
+    cmd: >-
+      openssl s_client -connect 127.0.0.1:26514 -quiet -no_ign_eof
+      -verify_return_error -verify_hostname localhost -CAfile /run/rsyslog-collector.crt
+    stdin: '<14>1 2020-04-05T05:02:03Z host probe 5 - - relay-tls'
+  register: __rsyslog_tls_input
+  changed_when: __rsyslog_tls_input.rc == 0
+  failed_when: __rsyslog_tls_input.rc != 0
+
+- name: Send a UDP record
+  ansible.builtin.command:
+    cmd: socat - UDP:127.0.0.1:10514
+    stdin: '<14>1 2020-04-05T05:02:03Z host probe 5 - - relay-udp'
+  register: __rsyslog_udp_input
+  changed_when: __rsyslog_udp_input.rc == 0
+  failed_when: __rsyslog_udp_input.rc != 0
+
+- name: Send a local journal record through the receiver rules
+  ansible.builtin.command: systemd-cat -t relay-local /bin/echo relay-local
+  register: __rsyslog_local_input
+  changed_when: __rsyslog_local_input.rc == 0
+  failed_when: __rsyslog_local_input.rc != 0
+
+- name: Verify the separate routes at Loki
+  ansible.builtin.wait_for:
+    path: /run/molecule-loki-file.jsonl
+    search_regex: 'molecule-loki-file-{{ __rsyslog_route }}.*relay-{{ __rsyslog_route }}'
+    timeout: 30
+  loop: [tls, udp, local]
+  loop_control:
+    loop_var: __rsyslog_route
+
+- name: Take the single RELP destination offline
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: rsyslog.service
+    state: stopped
+
+- name: Reuse the installed sender configuration in an independent rsyslog instance
+  become: true
+  become_user: root
+  ansible.builtin.copy:
+    dest: /run/molecule-relp-sender.conf
+    mode: '0600'
+    content: |
+      {% if ansible_facts.os_family == 'RedHat' %}
+      module(load="imjournal" StateFile="/run/molecule-relp/journal.state" Ratelimit.Interval="0")
+      {% endif %}
+      {{ __rsyslog_relp_sender.content | b64decode }}
+
+- name: Start the synchronous sender with the receiver offline
+  become: true
+  become_user: root
+  ansible.builtin.command: >-
+    systemd-run --unit=molecule-relp-sender /usr/sbin/rsyslogd -n
+    -i /run/molecule-relp-sender.pid -f /run/molecule-relp-sender.conf
+  register: __rsyslog_sender_start
+  changed_when: __rsyslog_sender_start.rc == 0
+  failed_when: __rsyslog_sender_start.rc != 0
+
+- name: Write two multiline records during the outage
+  become: true
+  become_user: root
+  ansible.builtin.copy:
+    dest: /var/log/molecule-relp.log
+    mode: '0644'
+    content: |
+      Traceback first
+        worker()
+      ValueError: one
+      Traceback second
+        worker()
+      ValueError: two
+
+- name: Write journal records during the outage
+  ansible.builtin.command: systemd-cat -t relay-journal /usr/bin/seq -f relay-backlog-%g 1 3
+  register: __rsyslog_offline_input
+  changed_when: __rsyslog_offline_input.rc == 0
+  failed_when: __rsyslog_offline_input.rc != 0
+
+- name: Wait for the sender to detect the outage
+  ansible.builtin.command: journalctl -u molecule-relp-sender -o cat --no-pager --grep=omrelp.*suspended
+  register: __rsyslog_outage
+  changed_when: false
+  failed_when: __rsyslog_outage.rc not in [0, 1]
+  until: __rsyslog_outage.rc == 0 and __rsyslog_outage.stdout != ''
+  retries: 20
+  delay: 1
+
+- name: Bring the RELP destination back online
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: rsyslog.service
+    state: started
+
+- name: Wait for both sources to catch up
+  ansible.builtin.wait_for:
+    path: /run/molecule-loki-file.jsonl
+    search_regex: "{{ __rsyslog_marker }}"
+    timeout: 90
+  loop: [relay-backlog-3, 'ValueError: two']
+  loop_control:
+    loop_var: __rsyslog_marker
+
+- name: Stop the independent sender
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: molecule-relp-sender.service
+    state: stopped
+
+- name: Read the Loki entries
+  ansible.builtin.slurp:
+    src: /run/molecule-loki-file.jsonl
+  register: __rsyslog_relay_log
+
+- name: Verify reception time, inventory labels and metadata, journal order and one entry per traceback
+  vars:
+    __rsyslog_entries: >-
+      {{ (__rsyslog_relay_log.content | b64decode).splitlines() | map('from_json') | map(attribute='stream')
+         | selectattr('stream.app', 'equalto', 'molecule-loki-file-relp') | list }}
+    __rsyslog_values: "{{ __rsyslog_entries | map(attribute='values') | map('first') | list }}"
+    __rsyslog_messages: "{{ __rsyslog_values | map(attribute=1) | list }}"
+  ansible.builtin.assert:
+    that:
+      - __rsyslog_entries | map(attribute='stream.site') | unique == ['west']
+      - __rsyslog_values[0][0] | int > 1586062923000000000
+      - __rsyslog_values[0][1] == 'relay-accepted' and __rsyslog_values[0][2].source == 'probe'
+      - __rsyslog_messages | select('match', '^relay-backlog') | list == ['relay-backlog-1', 'relay-backlog-2', 'relay-backlog-3']
+      - __rsyslog_messages | select('search', 'Traceback first.*worker.*ValueError. one') | list | length == 1
+      - __rsyslog_messages | select('search', 'Traceback second.*worker.*ValueError. two') | list | length == 1
+      - __rsyslog_messages | length == 6
+    fail_msg: "Received {{ __rsyslog_entries | to_json }}"

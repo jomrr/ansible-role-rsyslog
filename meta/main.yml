@@ -4,7 +4,7 @@
 
 galaxy_info:
   author: Jonas Mauer
-  description: Install and run rsyslog locally with optional forwarding to a central receiver.
+  description: Run rsyslog locally, forward logs to a collector or receive network messages for Loki.
   galaxy_tags:
     - rsyslog
     - syslog

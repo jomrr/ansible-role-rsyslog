@@ -1,6 +1,12 @@
 module(load="omhttp")
 
+{% set custom_stream = rsyslog_listeners or rsyslog_local_rules %}
 template(name="central_loki" type="list") {
+{% if custom_stream %}
+    constant(value="{\"streams\":[{\"stream\":")
+    property(name="$!labels")
+    constant(value=",\"values\":[[\"")
+{% else %}
     constant(value="{\"streams\":[{\"stream\":{\"host\":\"")
     property(name="hostname" field.delimiter="46" field.number="1" format="json")
     constant(value="\",\"app\":\"")
@@ -8,13 +14,28 @@ template(name="central_loki" type="list") {
     constant(value="\",\"severity\":\"")
     property(name="syslogseverity")
     constant(value="\"},\"values\":[[\"")
+{% endif %}
     property(name="$!central_ns")
     constant(value="\",\"")
     property(name="msg" format="json")
+{% if custom_stream %}
+    constant(value="\"")
+    property(name="$!central_metadata")
+    constant(value="]]}]}")
+{% else %}
     constant(value="\"]]}]}")
+{% endif %}
 }
 
 ruleset(name="central_send_loki") {
+{% if custom_stream %}
+    if not exists($!labels) then {
+        set $!labels!host = field($hostname, 46, 1);
+        set $!labels!app = $app-name;
+        set $!labels!severity = cstr($syslogseverity);
+    }
+    if exists($!metadata) then set $!central_metadata = "," & cstr($!metadata);
+{% endif %}
     set $.seconds = parse_time($!central_timestamp);
     set $.fraction = re_extract($!central_timestamp, '[.]([0-9]{1,9})', 0, 1, "");
     # Prefix a decimal 1 so cnum does not interpret leading zeroes as octal.

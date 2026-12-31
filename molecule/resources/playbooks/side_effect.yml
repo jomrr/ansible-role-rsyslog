@@ -553,6 +553,34 @@
     - name: Verify the durable TLS backlog
       ansible.builtin.import_tasks: ../tasks/replay_durable.yml
 
+- name: Configure a synchronous RELP sender for the loopback relay
+  hosts: all
+  gather_facts: true
+  vars:
+    rsyslog_server: rsyslog-collector.test
+    rsyslog_transport: relp
+    rsyslog_client_cert_file: /run/rsyslog-client.crt
+    rsyslog_client_key_file: /run/rsyslog-client.key
+    rsyslog_backpressure: true
+    rsyslog_imjournal_ratelimit_interval: 0
+    rsyslog_imjournal_state_file: /run/molecule-relp/journal.state
+    rsyslog_local_rules: 'if $programname != "relay-journal" and $programname != "relay-file" then stop'
+    rsyslog_additional_files:
+      - path: /var/log/molecule-relp.log
+        tag: relay-file
+        startmsg_regex: '^Traceback'
+  tasks:
+    - name: Install and validate the sender
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+    - name: Save the sender configuration for concurrent use with the receiver
+      become: true
+      become_user: root
+      ansible.builtin.slurp:
+        src: /etc/rsyslog.d/01-central.conf
+      register: __rsyslog_relp_sender
+
 - name: Exercise Loki forwarding with the modules supplied by configured repositories
   hosts: all
   gather_facts: true
@@ -741,3 +769,50 @@
         rsyslog_additional_files:
           - path: /var/log/molecule-pressure.log
             tag: molecule-pressure-file
+
+    - name: Exercise the relay through receiver and Loki outages
+      ansible.builtin.import_tasks: ../tasks/relay.yml
+      vars:
+        rsyslog_additional_files: []
+        rsyslog_durable: true
+        rsyslog_loki_timestamp: received
+        rsyslog_local_rules: |
+          if $programname != "relay-local" then stop
+          set $!labels!app = "molecule-loki-file-local";
+        rsyslog_lookup_tables:
+          - name: sites
+            entries: { "127.0.0.1": west }
+        rsyslog_listeners:
+          - name: senders
+            transport: relp
+            address: 127.0.0.1
+            port: 2514
+            cert_file: /run/rsyslog-collector.crt
+            key_file: /run/rsyslog-collector.key
+            ca_file: /run/rsyslog-client.crt
+            permitted_peers: [molecule-sender]
+            rules: |
+              set $!labels!app = "molecule-loki-file-relp";
+              set $!labels!site = lookup("sites", $fromhost-ip);
+              set $!metadata!source = $programname;
+          - name: restricted
+            transport: relp
+            address: 127.0.0.1
+            port: 12514
+            cert_file: /run/rsyslog-collector.crt
+            key_file: /run/rsyslog-collector.key
+            ca_file: /run/rsyslog-client.crt
+            permitted_peers: [other-sender]
+          - name: syslog
+            transport: tls
+            address: 127.0.0.1
+            port: 26514
+            cert_file: /run/rsyslog-collector.crt
+            key_file: /run/rsyslog-collector.key
+            require_client_cert: false
+            rules: set $!labels!app = "molecule-loki-file-tls";
+          - name: devices
+            transport: udp
+            address: 127.0.0.1
+            port: 10514
+            rules: set $!labels!app = "molecule-loki-file-udp";

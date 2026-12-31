@@ -36,11 +36,11 @@ rsyslog_imjournal_ratelimit_burst: 20000
 # ------------------------------------------------------------------------------
 
 # Transport used for forwarding to the receiver.
-# Choices: tls, tcp, loki
+# Choices: tls, tcp, relp, loki
 rsyslog_transport: tls
 
 # Destination port, defaulting to the standard port for the selected transport.
-rsyslog_port: "{{ {'tls': 6514, 'tcp': 514, 'loki': 3100}[rsyslog_transport] }}"
+rsyslog_port: "{{ {'tls': 6514, 'tcp': 514, 'relp': 2514, 'loki': 3100}[rsyslog_transport] }}"
 
 # Enable TCP keepalive on the TLS or plain TCP forwarding socket.
 rsyslog_keepalive: false
@@ -108,3 +108,22 @@ rsyslog_additional_files: []
 #     tag: sssd
 #     facility: local1
 #     timestamp: { format: sssd, timezone: Europe/Berlin }
+#   - path: /var/log/myapp.log
+#     startmsg_regex: '^[0-9]{4}-[0-9]{2}-[0-9]{2} '
+
+# ------------------------------------------------------------------------------
+# Network inputs and Loki processing
+# ------------------------------------------------------------------------------
+
+# Network listeners with separate TLS credentials and RainerScript rules.
+rsyslog_listeners: []
+
+# Named string lookup tables for inventory rules.
+rsyslog_lookup_tables: []
+
+# RainerScript applied to the host's own journal and file records before forwarding.
+rsyslog_local_rules: ''
+
+# Time used for the Loki entry timestamp.
+# Choices: reported, received
+rsyslog_loki_timestamp: reported

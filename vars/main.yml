@@ -6,7 +6,7 @@ __rsyslog_required_facts: [os_family, distribution]
 __rsyslog_required_facts_subsets: ['!all', '!min', distribution]
 __rsyslog_validate_service: /usr/sbin/rsyslogd -N1
 __rsyslog_validate_config: /usr/local/sbin/rsyslog-validate-snippet %s
-__rsyslog_validate_timezone_table: /usr/bin/python3 -m json.tool %s /dev/null
+__rsyslog_validate_table: /usr/bin/python3 -m json.tool %s /dev/null
 __rsyslog_forwarding: "{{ rsyslog_server is defined and rsyslog_server not in [none, ''] }}"
 __rsyslog_journal_config_path: "{{ '/etc/rsyslog.conf' if ansible_facts.os_family == 'RedHat' else '/etc/rsyslog.d/01-central.conf' }}"
 __rsyslog_previous_forwarding_config: "{{ __rsyslog_dropin_config.content | default('') | b64decode }}"

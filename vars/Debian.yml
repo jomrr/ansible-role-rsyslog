@@ -3,6 +3,7 @@
 # file: vars/Debian.yml
 
 __rsyslog_tls_package: rsyslog-gnutls
+__rsyslog_relp_package: rsyslog-relp
 __rsyslog_policy_rc_d: 101
 __rsyslog_ca_bundle: /etc/ssl/certs/ca-certificates.crt
 __rsyslog_state_directory: /var/spool/rsyslog/central

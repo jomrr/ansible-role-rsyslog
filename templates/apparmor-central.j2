@@ -11,7 +11,7 @@
 "{{ rsyslog_imjournal_state_file | dirname }}/imfile-state:*" rw,
 {% endif %}
 {% endif %}
-{% if rsyslog_transport in ['tls', 'loki'] %}
+{% if rsyslog_transport in ['tls', 'relp', 'loki'] %}
 include <abstractions/ssl_certs>
 "{{ rsyslog_ca_file | default(__rsyslog_ca_bundle, true) }}" r,
 {% if rsyslog_client_cert_file %}
@@ -19,6 +19,14 @@ include <abstractions/ssl_certs>
 "{{ rsyslog_client_key_file }}" r,
 {% endif %}
 {% endif %}
+{% for listener in rsyslog_listeners if listener.transport != 'udp' %}
+"{{ listener.cert_file }}" r,
+"{{ listener.key_file }}" r,
+"{{ listener.ca_file | default(__rsyslog_ca_bundle, true) }}" r,
+{% endfor %}
+{% for table in rsyslog_lookup_tables %}
+"/etc/rsyslog.d/central-lookup-{{ table.name }}.json" r,
+{% endfor %}
 {% for path in __rsyslog_file_inputs | map(attribute='path') | unique(case_sensitive=true) %}
 {# imfile globs match within a component. AppArmor's double star would also match subdirectories. #}
 {% set parts = path.split('/') | map('regex_replace', '[*]+', '*') | map('regex_replace', '\\[[!^](-?)', '[^\\1/') | list %}

@@ -6,14 +6,16 @@
 [![dev](https://img.shields.io/github/actions/workflow/status/jomrr/ansible-role-rsyslog/dev.yml?branch=dev&label=dev)](https://github.com/jomrr/ansible-role-rsyslog/actions/workflows/dev.yml?query=branch%3Adev)
 [![main](https://img.shields.io/github/actions/workflow/status/jomrr/ansible-role-rsyslog/main.yml?branch=main&label=main)](https://github.com/jomrr/ansible-role-rsyslog/actions/workflows/main.yml?query=branch%3Amain)
 
-Install and run rsyslog locally with optional forwarding to a central receiver.
+Run rsyslog locally, forward logs to a collector or receive network messages for
+Loki.
 
 ## Purpose
 
 Install rsyslog, enable the service at boot and run the distribution's local
 logging configuration. Set `rsyslog_server` to also forward the systemd journal
 to a collector. The sender uses TLS on port 6514 and verifies the receiver
-against the system trust store by default.
+against the system trust store by default. A host forwarding to Loki can also
+accept RELP over TLS, syslog over TLS and UDP syslog on separate listeners.
 
 ## Scope
 
@@ -29,7 +31,8 @@ against the system trust store by default.
 
 - Journal storage, retention and socket forwarding settings belong to
   jomrr.journald.
-- The receiver, certificate issuance and distribution-owned local logging rules.
+- Certificate issuance, firewall rules, SELinux port assignments and
+  distribution-owned local logging rules.
 
 ## Requirements
 
@@ -43,6 +46,10 @@ against the system trust store by default.
   key on the sender. Allow rsyslog to read the files and restrict key access to
   its service identity and administrators. Configure the receiver to require
   client certificates and authorize the intended senders.
+- RELP uses rsyslog-relp on Debian and Red Hat systems and rsyslog-module-relp
+  on openSUSE. RELP listeners use librelp with OpenSSL support so each listener
+  can enforce its own client certificate policy. Provision the listener keys,
+  open the required ports and configure SELinux before enabling the inputs.
 - Loki forwarding requires rsyslog 8.2604.0 or later with omhttp for HTTP 429
   handling. Fedora, AlmaLinux and openSUSE include the module in rsyslog. On
   Debian and Ubuntu the role installs rsyslog-http from configured sources if
@@ -158,8 +165,8 @@ rsyslog_imjournal_ratelimit_burst: 20000
 
 Type: `str`. Required: `false`.
 
-Send octet-counted RFC 5424 over TLS or TCP, or send individual HTTPS requests
-to the Loki push API.
+Send RFC 5424 over TLS, TCP or mutually authenticated RELP, or post single
+records to the Loki HTTPS API.
 
 Default:
 
@@ -171,8 +178,8 @@ rsyslog_transport: tls
 
 Type: `int`. Required: `false`.
 
-Override the destination port. The default is 6514 for TLS, 514 for plain TCP
-and 3100 for Loki.
+Override the destination port. The default is 6514 for TLS, 514 for TCP, 2514
+for RELP and 3100 for Loki.
 
 ### `rsyslog_keepalive`
 
@@ -268,7 +275,7 @@ rsyslog_client_key_file: ''
 
 Type: `list`. Required: `false`.
 
-Syslog TLS receiver identities, defaulting to a list containing rsyslog_server.
+TLS or RELP receiver identities, defaulting to a list containing rsyslog_server.
 Loki checks the hostname in rsyslog_server.
 
 ### `rsyslog_min_severity`
@@ -355,21 +362,73 @@ rsyslog_platform_files: []
 Type: `list`. Required: `false`.
 
 Each entry is an absolute path or glob pattern, or a mapping with a required
-path and optional tag, facility and timestamp. All matches share the configured
-tag and facility. The defaults are the basename of the configured path or
-pattern and local0. The first mapping for a path takes precedence over plain
-path entries.
+path and optional tag, facility, startmsg_regex and timestamp. All matches share
+the configured tag and facility. The defaults are the basename of the configured
+path or pattern and local0. The first mapping for a path takes precedence over
+plain path entries.
 timestamp.format selects access, apache_error, nginx_error, sssd or iso8601.
 Optional regex selects capture group 1 of a POSIX extended expression, or field
 selects a top-level JSON key. timezone defaults to UTC for timestamps without an
 offset. Unparseable records retain the imfile read time.
 The sssd format recognizes ordinary and asterisk-prefixed backtrace lines,
 including space-padded single-digit hours and optional microseconds.
+startmsg_regex is a POSIX extended expression matching the first line of each
+multiline record. An idle record flushes after five seconds.
 
 Default:
 
 ```yaml
 rsyslog_additional_files: []
+```
+
+### `rsyslog_listeners`
+
+Type: `list`. Required: `false`.
+
+Network inputs for a durable Loki receiver. Each input runs its own RainerScript
+before forwarding.
+
+Default:
+
+```yaml
+rsyslog_listeners: []
+```
+
+### `rsyslog_lookup_tables`
+
+Type: `list`. Required: `false`.
+
+Named string lookup tables for local and network rules.
+
+Default:
+
+```yaml
+rsyslog_lookup_tables: []
+```
+
+### `rsyslog_local_rules`
+
+Type: `str`. Required: `false`.
+
+Trusted RainerScript applied to local journal and file records after the
+forwarding filters.
+
+Default:
+
+```yaml
+rsyslog_local_rules: ''
+```
+
+### `rsyslog_loki_timestamp`
+
+Type: `str`. Required: `false`.
+
+Use the reported event time or the time this host received the record for Loki.
+
+Default:
+
+```yaml
+rsyslog_loki_timestamp: reported
 ```
 
 ## Managed Files
@@ -378,6 +437,7 @@ rsyslog_additional_files: []
 - `/etc/rsyslog.d/00-imjournal.conf`
 - `/etc/rsyslog.d/01-central.conf`
 - `/etc/rsyslog.d/central-timezones.json`
+- `/etc/rsyslog.d/central-lookup-*.json`
 - `/etc/tmpfiles.d/rsyslog-journal-cursor.conf`
 - `/etc/apparmor.d/rsyslog.d/central-forwarding`
 - `/usr/local/sbin/rsyslog-validate-snippet`
@@ -403,6 +463,36 @@ place.
 
 ## Operational Notes
 
+- Set `rsyslog_transport: relp` to send RFC 5424 records to one TLS endpoint on
+  port 2514 by default. Supply both client PEM files. The sender checks the
+  server against rsyslog_permitted_peers and retries outages indefinitely. Use a
+  shared address for external failover. With rsyslog_backpressure, unread
+  records remain in the journal and files while the destination is unavailable.
+  RELP allows transactions in flight and reconnects may replay records.
+- Configure rsyslog_listeners together with `rsyslog_transport: loki`,
+  rsyslog_server and `rsyslog_durable: true`. Each listener runs its rules
+  synchronously before entering the shared forward-loki disk queue. A RELP
+  acknowledgement covers acceptance by the relay. The disk queue holds records
+  while Loki is offline. Once rsyslog_queue_max_disk_space is exhausted, records
+  can be lost even if acknowledged. Size the disk budget for the expected
+  outage.
+- On rsyslog 8.2604.x, stopping the relay during a Loki outage can lose the HTTP
+  transaction in flight, even after RELP acknowledgement and a synchronous disk
+  write. Upstream fixed this in 8.2606.0. Receivers support 8.2604.0. Molecule
+  tests a restart during an outage on 8.2606.0 and later.
+- Each RELP or TLS input requires cert_file and key_file. By default it checks
+  client certificates against ca_file or the system bundle. Set permitted_peers
+  to restrict certificate names, or require_client_cert to false to accept
+  unauthenticated clients. UDP provides no authentication or delivery guarantee.
+- Listener rules and rsyslog_local_rules are trusted RainerScript. Local rules
+  run after the severity and program filters. Use lookup("sites", $fromhost-ip)
+  for an inventory string table. Set string fields under $!labels for the
+  complete Loki label set and under $!metadata for optional structured metadata.
+  Omit $!labels to keep host, app and severity. Loki must accept structured
+  metadata when used. Use stop to discard a record before the shared output.
+- Set `rsyslog_loki_timestamp: received` to use the relay's reception time
+  instead of the reported timestamp or parsed file event time. The default is
+  reported.
 - With rsyslog_backpressure enabled, rsyslog calls the forwarding action
   synchronously. A suspended output retries indefinitely while the input waits.
   The retained journal and original files hold the unread backlog. For Loki each
@@ -478,9 +568,9 @@ place.
   errors suspend the action and are retried indefinitely in queue order.
   Redirects and other client errors are permanent. A lost HTTP acknowledgement
   can result in duplicate delivery.
-- Drain forwarding queues before switching between syslog and Loki. Loki uses
-  one separate spool named forward-loki. The forward and forward-event spools
-  belong to omfwd. Pending messages are not migrated between transports.
+- Drain forwarding queues before switching transports. Loki uses forward-loki
+  and RELP uses forward-relp. The forward and forward-event spools belong to
+  omfwd. Pending messages are not migrated between transports.
 - Set rsyslog_durable to true to use a disk queue with one worker, synchronous
   writes and a checkpoint for each record. This trades throughput for crash
   resilience. It also synchronizes imjournal state-file writes at the configured
@@ -527,6 +617,11 @@ place.
 - imfile matches `*`, `?` and bracket expressions such as `[0-9]` or `[!ab]` in
   directory and file names. Set a tag on the pattern to give every matching file
   the same sender tag. For example, `/var/log/sssd/*.log` can use `sssd`.
+- Set startmsg_regex on a file input to a POSIX extended expression matching the
+  first line of each record. imfile groups following lines until the next match
+  or five seconds of inactivity. The receiving syslog parser can represent
+  embedded newlines as #012. The entire record must fit within the sender and
+  receiver message size limits.
 - Set an input's timestamp.format to access (Apache or nginx), apache_error,
   nginx_error, sssd or iso8601 to put the event time in the RFC 5424 header. The
   message body retains the original line. The standard log layouts work
@@ -594,6 +689,70 @@ place.
       rsyslog_keepalive_time: 60
       rsyslog_keepalive_interval: 15
       rsyslog_keepalive_probes: 4
+```
+
+### Send journal records and multiline files to one RELP destination
+
+```yaml
+---
+- name: Send with mutual TLS and source buffering
+  hosts: app_servers
+  roles:
+    - role: jomrr.rsyslog
+      rsyslog_transport: relp
+      rsyslog_server: relay.example.org
+      rsyslog_client_cert_file: /etc/rsyslog.d/pki/client.pem
+      rsyslog_client_key_file: /etc/rsyslog.d/pki/client.key
+      rsyslog_backpressure: true
+      rsyslog_imjournal_ratelimit_interval: 0
+      rsyslog_additional_files:
+        - path: /var/log/myapp/events.log
+          tag: myapp
+          startmsg_regex: '^[0-9]{4}-[0-9]{2}-[0-9]{2} '
+```
+
+### Route network and local events to Loki
+
+```yaml
+---
+- name: Receive logs on separate ports
+  hosts: relays
+  roles:
+    - role: jomrr.rsyslog
+      rsyslog_transport: loki
+      rsyslog_server: loki.example.org
+      rsyslog_durable: true
+      rsyslog_loki_timestamp: received
+      rsyslog_lookup_tables:
+        - name: sites
+          entries: { "192.0.2.10": west }
+          nomatch: unknown
+      rsyslog_local_rules: 'set $!labels!source = "relay";'
+      rsyslog_listeners:
+        - name: applications
+          transport: relp
+          address: 192.0.2.1
+          port: 2514
+          cert_file: /etc/rsyslog.d/pki/relay.pem
+          key_file: /etc/rsyslog.d/pki/relay.key
+          ca_file: /etc/rsyslog.d/pki/clients.pem
+          permitted_peers: [app.example.org]
+          rules: |
+            set $!labels!site = lookup("sites", $fromhost-ip);
+            set $!labels!app = $programname;
+            set $!metadata!host = $hostname;
+        - name: syslog
+          transport: tls
+          address: 192.0.2.1
+          port: 6514
+          cert_file: /etc/rsyslog.d/pki/relay.pem
+          key_file: /etc/rsyslog.d/pki/relay.key
+          require_client_cert: false
+        - name: devices
+          transport: udp
+          address: 192.0.2.1
+          port: 514
+          rules: 'set $!labels!source = "devices";'
 ```
 
 ### Send journal records to the Loki HTTPS push endpoint
@@ -671,6 +830,9 @@ place.
 - [Text file input](https://docs.rsyslog.com/doc/configuration/modules/imfile.html)
 - [Remote forwarding](https://docs.rsyslog.com/doc/configuration/modules/omfwd.html)
 - [HTTP output](https://docs.rsyslog.com/doc/configuration/modules/omhttp.html)
+- [Transactional queue shutdown fix in rsyslog 8.2606.0](https://github.com/rsyslog/rsyslog/blob/v8.2606.0/ChangeLog)
+- [RELP output](https://docs.rsyslog.com/doc/configuration/modules/omrelp.html)
+- [RELP input](https://docs.rsyslog.com/doc/configuration/modules/imrelp.html)
 - [Batch retry behavior](https://github.com/rsyslog/rsyslog/issues/2420)
 - [Syslog over TCP](https://www.rfc-editor.org/rfc/rfc6587.html)
 

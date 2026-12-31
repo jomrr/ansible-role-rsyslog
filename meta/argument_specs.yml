@@ -4,8 +4,8 @@
 
 argument_specs:
   main:
-    short_description: Run the local syslog service and optionally forward journal records
-      and selected text files.
+    short_description: Collect journal, file and network messages and forward them to
+      syslog, RELP or Loki.
     options:
       rsyslog_backup:
         type: bool
@@ -59,16 +59,17 @@ argument_specs:
         choices:
           - tls
           - tcp
+          - relp
           - loki
         default: tls
         description:
-          - Send octet-counted RFC 5424 over TLS or TCP, or send individual HTTPS requests
-            to the Loki push API.
+          - Send RFC 5424 over TLS, TCP or mutually authenticated RELP, or post single records
+            to the Loki HTTPS API.
       rsyslog_port:
         type: int
         description:
-          - Override the destination port. The default is 6514 for TLS, 514 for plain TCP
-            and 3100 for Loki.
+          - Override the destination port. The default is 6514 for TLS, 514 for TCP, 2514
+            for RELP and 3100 for Loki.
       rsyslog_keepalive:
         type: bool
         default: false
@@ -114,7 +115,7 @@ argument_specs:
         type: list
         elements: str
         description:
-          - Syslog TLS receiver identities, defaulting to a list containing rsyslog_server.
+          - TLS or RELP receiver identities, defaulting to a list containing rsyslog_server.
             Loki checks the hostname in rsyslog_server.
       rsyslog_min_severity:
         type: str
@@ -169,12 +170,98 @@ argument_specs:
         default: []
         description:
           - Each entry is an absolute path or glob pattern, or a mapping with a required
-            path and optional tag, facility and timestamp. All matches share the configured
-            tag and facility. The defaults are the basename of the configured path or pattern
-            and local0. The first mapping for a path takes precedence over plain path entries.
+            path and optional tag, facility, startmsg_regex and timestamp. All matches share
+            the configured tag and facility. The defaults are the basename of the configured
+            path or pattern and local0. The first mapping for a path takes precedence over
+            plain path entries.
           - timestamp.format selects access, apache_error, nginx_error, sssd or iso8601.
             Optional regex selects capture group 1 of a POSIX extended expression, or field
             selects a top-level JSON key. timezone defaults to UTC for timestamps without
             an offset. Unparseable records retain the imfile read time.
           - The sssd format recognizes ordinary and asterisk-prefixed backtrace lines, including
             space-padded single-digit hours and optional microseconds.
+          - startmsg_regex is a POSIX extended expression matching the first line of each
+            multiline record. An idle record flushes after five seconds.
+      rsyslog_listeners:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - Network inputs for a durable Loki receiver. Each input runs its own RainerScript
+            before forwarding.
+        options:
+          name:
+            type: str
+            required: true
+            description: Unique listener identifier using letters, digits and underscores.
+          transport:
+            type: str
+            choices:
+              - relp
+              - tls
+              - udp
+            required: true
+            description: RELP over TLS, syslog over TLS or plain UDP syslog.
+          address:
+            type: str
+            required: true
+            description: Local IP address to bind.
+          port:
+            type: int
+            required: true
+            description: Local port to bind.
+          cert_file:
+            type: path
+            description: Absolute path to the server certificate chain for TLS or RELP.
+          key_file:
+            type: path
+            description: Absolute path to the server private key for TLS or RELP.
+          ca_file:
+            type: path
+            description: Trust bundle for client certificates. Defaults to the distribution
+              bundle.
+          require_client_cert:
+            type: bool
+            default: true
+            description: Require a trusted client certificate on a TLS or RELP listener.
+          permitted_peers:
+            type: list
+            elements: str
+            description: Restrict trusted client certificates to the listed identities.
+          rules:
+            type: str
+            description: Trusted RainerScript for this input. Set $!labels and $!metadata
+              or use stop to drop a record.
+      rsyslog_lookup_tables:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - Named string lookup tables for local and network rules.
+        options:
+          name:
+            type: str
+            required: true
+            description: Unique table identifier using letters, digits and underscores.
+          entries:
+            type: dict
+            required: true
+            description: Mapping of string keys to string values.
+          nomatch:
+            type: str
+            default: ''
+            description: Value returned for unknown keys.
+      rsyslog_local_rules:
+        type: str
+        default: ''
+        description:
+          - Trusted RainerScript applied to local journal and file records after the forwarding
+            filters.
+      rsyslog_loki_timestamp:
+        type: str
+        choices:
+          - reported
+          - received
+        default: reported
+        description:
+          - Use the reported event time or the time this host received the record for Loki.

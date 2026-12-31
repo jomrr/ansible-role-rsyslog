@@ -3,6 +3,7 @@
 # file: vars/Suse.yml
 
 __rsyslog_tls_package: rsyslog-module-gtls
+__rsyslog_relp_package: rsyslog-module-relp
 __rsyslog_ca_bundle: /etc/ssl/ca-bundle.pem
 __rsyslog_state_directory: /var/spool/rsyslog/central
 __rsyslog_state_owner: root

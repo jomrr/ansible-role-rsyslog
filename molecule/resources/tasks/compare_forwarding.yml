@@ -28,6 +28,8 @@
       rsyslog_backpressure: false
       rsyslog_imjournal_state_file: ''
       rsyslog_excluded_programs: []
+      rsyslog_lookup_tables: []
+      rsyslog_local_rules: ''
     __rsyslog_rendered: >-
       {{ lookup('ansible.builtin.template', __rsyslog_role_dir ~ '/templates/central.conf.j2',
                 template_vars=__rsyslog_fixture_vars, trim_blocks=true) }}

@@ -1,0 +1,6 @@
+{
+    "version": 1,
+    "type": "string",
+    "nomatch": {{ __rsyslog_table.nomatch | default('') | to_json }},
+    "table": {{ __rsyslog_table.entries | dict2items(key_name='index', value_name='value') | to_json }}
+}

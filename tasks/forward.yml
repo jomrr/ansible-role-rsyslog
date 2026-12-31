@@ -35,8 +35,25 @@
     group: root
     mode: '0644'
     backup: "{{ rsyslog_backup }}"
-    validate: "{{ __rsyslog_validate_timezone_table }}"
+    validate: "{{ __rsyslog_validate_table }}"
   when: __rsyslog_timestamp_zones | length > 0
+  notify: restart rsyslog
+
+- name: forward | Install inventory lookup tables
+  become: true
+  become_user: root
+  ansible.builtin.template:
+    src: lookup.json.j2
+    dest: "/etc/rsyslog.d/central-lookup-{{ __rsyslog_table.name }}.json"
+    owner: root
+    group: root
+    mode: '0644'
+    backup: "{{ rsyslog_backup }}"
+    validate: "{{ __rsyslog_validate_table }}"
+  loop: "{{ rsyslog_lookup_tables }}"
+  loop_control:
+    loop_var: __rsyslog_table
+    label: "{{ __rsyslog_table.name }}"
   notify: restart rsyslog
 
 - name: forward | Configure forwarding
