@@ -1,4 +1,7 @@
 module(load="omhttp")
+{% if received or rsyslog_listeners %}
+template(name="central_received_time" type="string" string="%timegenerated:::date-rfc3339%")
+{% endif %}
 
 {% set custom_stream = rsyslog_listeners or rsyslog_local_rules %}
 template(name="central_loki" type="list") {
@@ -17,7 +20,7 @@ template(name="central_loki" type="list") {
 {% endif %}
     property(name="$!central_ns")
     constant(value="\",\"")
-    property(name="msg" format="json")
+    property(name="{{ '$!message' if rsyslog_listeners else 'msg' }}" format="json")
 {% if custom_stream %}
     constant(value="\"")
     property(name="$!central_metadata")
@@ -28,6 +31,9 @@ template(name="central_loki" type="list") {
 }
 
 ruleset(name="central_send_loki") {
+{% if rsyslog_listeners %}
+    if not exists($!message) then set $!message = $msg;
+{% endif %}
 {% if custom_stream %}
     if not exists($!labels) then {
         set $!labels!host = field($hostname, 46, 1);

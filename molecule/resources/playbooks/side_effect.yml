@@ -793,6 +793,7 @@
             ca_file: /run/rsyslog-client.crt
             permitted_peers: [molecule-sender]
             rules: |
+              set $!message = replace($msg, "key=demo123", "key=[redacted]");
               set $!labels!app = "molecule-loki-file-relp";
               set $!labels!site = lookup("sites", $fromhost-ip);
               set $!metadata!source = $programname;
@@ -816,4 +817,5 @@
             transport: udp
             address: 127.0.0.1
             port: 10514
+            loki_timestamp: reported
             rules: set $!labels!app = "molecule-loki-file-udp";

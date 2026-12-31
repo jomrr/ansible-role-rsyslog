@@ -34,7 +34,9 @@
       - __rsyslog_listener.name is match('^[A-Za-z0-9_]+\Z')
       - __rsyslog_listener.address is match('^[A-Fa-f0-9:.]+\Z')
       - 1 <= __rsyslog_listener.port | int <= 65535
-      - __rsyslog_listener.transport != 'udp' or __rsyslog_listener.keys() | difference(['name', 'transport', 'address', 'port', 'rules']) | length == 0
+      - >-
+        __rsyslog_listener.transport != 'udp' or
+        __rsyslog_listener.keys() | difference(['name', 'transport', 'address', 'port', 'loki_timestamp', 'rules']) | length == 0
     fail_msg: Use a listener identifier, a local IP and a port from 1 to 65535. UDP accepts no TLS settings.
     quiet: true
   loop: "{{ rsyslog_listeners }}"

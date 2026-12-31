@@ -11,12 +11,13 @@ module(load="{{ modules[transport] }}")
 {% endif %}
 {% endfor %}
 {% for listener in rsyslog_listeners %}
+{% set timestamp = listener.loki_timestamp | default(rsyslog_loki_timestamp) %}
 
 ruleset(name="central_in_{{ listener.name }}" queue.type="Direct") {
 {% if listener.rules is defined %}
 {{ listener.rules | trim | indent(4, true) }}
 {% endif %}
-    set $!central_timestamp = exec_template("central_original_time");
+    set $!central_timestamp = exec_template("{{ 'central_received_time' if timestamp == 'received' else 'central_original_time' }}");
     call central_send_loki
 }
 {% set peers = listener.permitted_peers | default([]) %}

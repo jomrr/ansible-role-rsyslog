@@ -507,9 +507,14 @@ place.
   complete Loki label set and under $!metadata for optional structured metadata.
   Omit $!labels to keep host, app and severity. Loki must accept structured
   metadata when used. Use stop to discard a record before the shared output.
+- In a listener rule, set `$!message` to replace the text sent to Loki. If
+  unset, Loki receives the original `$msg`. The original message can still be
+  present in the relay's disk queue. Drain forward-loki before upgrading a
+  receiver from a version that queued records without `$!message`.
 - Set `rsyslog_loki_timestamp: received` to use the relay's reception time
   instead of the reported timestamp or parsed file event time. The default is
-  reported.
+  reported. Each listener inherits this setting unless its `loki_timestamp`
+  selects `reported` or `received` for that input.
 - With rsyslog_backpressure enabled, rsyslog calls the forwarding action
   synchronously. A suspended output retries indefinitely while the input waits.
   The retained journal and original files hold the unread backlog. For Loki each
@@ -758,7 +763,9 @@ place.
           key_file: /etc/rsyslog.d/pki/relay.key
           ca_file: /etc/rsyslog.d/pki/clients.pem
           permitted_peers: [app.example.org]
+          loki_timestamp: reported
           rules: |
+            set $!message = replace($msg, "key=example", "key=[redacted]");
             set $!labels!site = lookup("sites", $fromhost-ip);
             set $!labels!app = $programname;
             set $!metadata!host = $hostname;

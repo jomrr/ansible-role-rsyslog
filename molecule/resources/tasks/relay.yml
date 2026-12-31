@@ -21,7 +21,7 @@
   become_user: root
   vars:
     __rsyslog_offer: "relp_version=0\ncommands=syslog"
-    __rsyslog_event: '<14>1 2020-04-05T05:02:03Z host probe 5 - - relay-{{ __rsyslog_peer.name }}'
+    __rsyslog_event: '<14>1 2020-04-05T05:02:03Z host probe 5 - - relay-{{ __rsyslog_peer.name }} key=demo123'
   ansible.builtin.command:
     cmd: >-
       timeout 10 openssl s_client -connect 127.0.0.1:{{ __rsyslog_peer.port }} -quiet -ignore_unexpected_eof
@@ -78,7 +78,7 @@
 - name: Send a UDP record
   ansible.builtin.command:
     cmd: socat - UDP:127.0.0.1:10514
-    stdin: '<14>1 2020-04-05T05:02:03Z host probe 5 - - relay-udp'
+    stdin: '<14>1 2020-04-05T05:02:03.123456Z host probe 5 - - relay-udp'
   register: __rsyslog_udp_input
   changed_when: __rsyslog_udp_input.rc == 0
   failed_when: __rsyslog_udp_input.rc != 0
@@ -180,21 +180,24 @@
     name: molecule-relp-sender.service
     state: stopped
 
-- name: Verify reception time, inventory labels and metadata, journal order and one entry per traceback
+- name: Verify listener timestamps, replacement text, labels, metadata, journal order and tracebacks
   vars:
-    __rsyslog_entries: >-
-      {{ (__rsyslog_relay_log.content | b64decode).splitlines() | map('from_json') | map(attribute='stream')
-         | selectattr('stream.app', 'equalto', 'molecule-loki-file-relp') | list }}
+    __rsyslog_streams: "{{ (__rsyslog_relay_log.content | b64decode).splitlines() | map('from_json') | map(attribute='stream') | list }}"
+    __rsyslog_udp: "{{ __rsyslog_streams | selectattr('stream.app', 'equalto', 'molecule-loki-file-udp') | first }}"
+    __rsyslog_entries: "{{ __rsyslog_streams | selectattr('stream.app', 'equalto', 'molecule-loki-file-relp') | list }}"
     __rsyslog_values: "{{ __rsyslog_entries | map(attribute='values') | map('first') | list }}"
     __rsyslog_messages: "{{ __rsyslog_values | map(attribute=1) | list }}"
     __rsyslog_tracebacks: "{{ __rsyslog_messages | select('match', '^Traceback') | list }}"
   ansible.builtin.assert:
     that:
       - __rsyslog_entries | map(attribute='stream.site') | unique == ['west']
-      - __rsyslog_values[0][0] | int > 1586062923000000000
-      - __rsyslog_values[0][1] == 'relay-accepted' and __rsyslog_values[0][2].source == 'probe'
+      - __rsyslog_udp['values'][0][0] == '1586062923123456000'
+      - __rsyslog_values[0][0] | int >= ansible_facts.date_time.epoch | int * 1000000000
+      - __rsyslog_values[0][1] == 'relay-accepted key=[redacted]'
+      - "'key=demo123' not in __rsyslog_streams | to_json"
+      - __rsyslog_values[0][2].source == 'probe'
       - __rsyslog_messages | select('match', '^relay-backlog') | list == ['relay-backlog-1', 'relay-backlog-2', 'relay-backlog-3']
       - __rsyslog_tracebacks | length == 2
       - "__rsyslog_tracebacks | join('\n') == lookup('ansible.builtin.file', __rsyslog_traceback_file)"
       - __rsyslog_messages | length == 6
-    fail_msg: "Received {{ __rsyslog_entries | to_json }}"
+    fail_msg: "Received {{ __rsyslog_streams | to_json }}"

@@ -234,10 +234,16 @@ argument_specs:
             type: list
             elements: str
             description: Restrict trusted client certificates to the listed identities.
+          loki_timestamp:
+            type: str
+            choices:
+              - reported
+              - received
+            description: Override rsyslog_loki_timestamp for this listener.
           rules:
             type: str
-            description: Trusted RainerScript for this input. Set $!labels and $!metadata
-              or use stop to drop a record.
+            description: Trusted RainerScript for this input. Set $!message to replace the
+              Loki line, set $!labels and $!metadata or use stop to drop a record.
       rsyslog_lookup_tables:
         type: list
         elements: dict

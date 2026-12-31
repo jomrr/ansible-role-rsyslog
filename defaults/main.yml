@@ -127,6 +127,6 @@ rsyslog_lookup_tables: []
 # RainerScript applied to the host's own journal and file records before forwarding.
 rsyslog_local_rules: ''
 
-# Time used for the Loki entry timestamp.
+# Default Loki timestamp for local records and listeners without a loki_timestamp override.
 # Choices: reported, received
 rsyslog_loki_timestamp: reported

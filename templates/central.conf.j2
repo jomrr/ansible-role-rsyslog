@@ -26,7 +26,7 @@ lookup_table(name="{{ table.name }}" file="/etc/rsyslog.d/central-lookup-{{ tabl
 {% endfor %}
 {% set received = rsyslog_transport == 'loki' and rsyslog_loki_timestamp == 'received' %}
 {% if __rsyslog_timestamp_inputs or rsyslog_transport in ['loki', 'relp'] %}
-template(name="central_original_time" type="string" string="%{{ 'timegenerated' if received else 'timereported' }}:::date-rfc3339%")
+template(name="central_original_time" type="string" string="%timereported:::date-rfc3339%")
 {% endif %}
 {% if __rsyslog_timestamp_inputs %}
 {% include '_event_time.j2' %}
@@ -78,7 +78,7 @@ ruleset(name="central_forward") {
 {{ rsyslog_local_rules | trim | indent(8, true) }}
 {% endif %}
 {% if received %}
-        set $!central_timestamp = exec_template("central_original_time");
+        set $!central_timestamp = exec_template("central_received_time");
         call central_send_loki
 {% elif rsyslog_transport in ['loki', 'relp'] or __rsyslog_timestamp_inputs %}
         if $.event_time == "" then set $!central_timestamp = exec_template("central_original_time");
