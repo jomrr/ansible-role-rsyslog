@@ -773,6 +773,7 @@
     - name: Exercise the relay through receiver and Loki outages
       ansible.builtin.import_tasks: ../tasks/relay.yml
       vars:
+        __rsyslog_traceback_file: "{{ playbook_dir | dirname }}/files/tracebacks.txt"
         rsyslog_additional_files: []
         rsyslog_durable: true
         rsyslog_loki_timestamp: received

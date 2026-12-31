@@ -135,15 +135,9 @@
   become: true
   become_user: root
   ansible.builtin.copy:
+    src: "{{ __rsyslog_traceback_file }}"
     dest: /var/log/molecule-relp.log
     mode: '0644'
-    content: |
-      Traceback first
-        worker()
-      ValueError: one
-      Traceback second
-        worker()
-      ValueError: two
 
 - name: Write journal records during the outage
   ansible.builtin.command: systemd-cat -t relay-journal /usr/bin/seq -f relay-backlog-%g 1 3
@@ -193,13 +187,14 @@
          | selectattr('stream.app', 'equalto', 'molecule-loki-file-relp') | list }}
     __rsyslog_values: "{{ __rsyslog_entries | map(attribute='values') | map('first') | list }}"
     __rsyslog_messages: "{{ __rsyslog_values | map(attribute=1) | list }}"
+    __rsyslog_tracebacks: "{{ __rsyslog_messages | select('match', '^Traceback') | list }}"
   ansible.builtin.assert:
     that:
       - __rsyslog_entries | map(attribute='stream.site') | unique == ['west']
       - __rsyslog_values[0][0] | int > 1586062923000000000
       - __rsyslog_values[0][1] == 'relay-accepted' and __rsyslog_values[0][2].source == 'probe'
       - __rsyslog_messages | select('match', '^relay-backlog') | list == ['relay-backlog-1', 'relay-backlog-2', 'relay-backlog-3']
-      - __rsyslog_messages | select('search', 'Traceback first.*worker.*ValueError. one') | list | length == 1
-      - __rsyslog_messages | select('search', 'Traceback second.*worker.*ValueError. two') | list | length == 1
+      - __rsyslog_tracebacks | length == 2
+      - "__rsyslog_tracebacks | join('\n') == lookup('ansible.builtin.file', __rsyslog_traceback_file)"
       - __rsyslog_messages | length == 6
     fail_msg: "Received {{ __rsyslog_entries | to_json }}"

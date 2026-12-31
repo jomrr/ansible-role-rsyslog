@@ -636,9 +636,13 @@ place.
   the same sender tag. For example, `/var/log/sssd/*.log` can use `sssd`.
 - Set startmsg_regex on a file input to a POSIX extended expression matching the
   first line of each record. imfile groups following lines until the next match
-  or five seconds of inactivity. The receiving syslog parser can represent
-  embedded newlines as #012. The entire record must fit within the sender and
-  receiver message size limits.
+  or five seconds of inactivity. The entire record must fit within the sender
+  and receiver message size limits.
+- With rsyslog_listeners configured, the receiver preserves line breaks and tabs
+  in each Loki entry. The parser settings apply to the entire rsyslog process.
+  Other inputs using the syslog parser also retain control characters and
+  trailing line feeds. Use RELP or octet-counted framing for multiline records
+  over TLS.
 - Set an input's timestamp.format to access (Apache or nginx), apache_error,
   nginx_error, sssd or iso8601 to put the event time in the RFC 5424 header. The
   message body retains the original line. The standard log layouts work

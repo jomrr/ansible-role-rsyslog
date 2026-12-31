@@ -1,0 +1,6 @@
+Traceback first
+	worker()
+ValueError: one
+Traceback second
+  worker()
+ValueError: two
