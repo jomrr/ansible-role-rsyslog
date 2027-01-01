@@ -33,6 +33,9 @@ input(type="{{ modules[listener.transport] }}" address="{{ listener.address }}" 
 {% endif %}
 {% endif %}
 {% elif listener.transport == 'tls' %}
+{% if rsyslog_max_message_size | int > 0 %}
+      MaxFrameSize="{{ rsyslog_max_message_size | int }}"
+{% endif %}
       StreamDriver.Name="gtls" StreamDriver.Mode="1"
       StreamDriver.CertFile="{{ listener.cert_file }}" StreamDriver.KeyFile="{{ listener.key_file }}"
       StreamDriver.CAFile="{{ listener.ca_file | default(__rsyslog_ca_bundle, true) }}"

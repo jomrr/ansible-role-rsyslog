@@ -9,6 +9,9 @@
 # Back up managed files before replacing their contents.
 rsyslog_backup: true
 
+# Maximum message size in bytes including the syslog header. Zero keeps the rsyslog default.
+rsyslog_max_message_size: 0
+
 # Optional DNS name or IP address of the receiver that enables remote forwarding.
 # rsyslog_server: logs.example.org
 

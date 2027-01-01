@@ -2,6 +2,14 @@
 # role: rsyslog
 # file: tasks/assert.yml
 
+- name: assert | Check the message size and TLS frame limit
+  ansible.builtin.assert:
+    that:
+      - rsyslog_max_message_size | int == 0 or 128 <= rsyslog_max_message_size | int <= 2147483647
+      - rsyslog_max_message_size | int <= 200000000 or 'tls' not in rsyslog_listeners | map(attribute='transport')
+    fail_msg: Use 0 for the rsyslog default or 128 to 2147483647 bytes. TLS listeners support up to 200000000 bytes.
+    quiet: true
+
 - name: assert | Check journal input rate limits and checkpoint interval
   ansible.builtin.assert:
     that:

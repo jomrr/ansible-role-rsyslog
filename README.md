@@ -87,6 +87,21 @@ Default:
 rsyslog_backup: true
 ```
 
+### `rsyslog_max_message_size`
+
+Type: `int`. Required: `false`.
+
+Maximum message size in bytes across inputs and outputs, including RELP. Zero
+leaves the rsyslog default unchanged.
+Allow space for the syslog header. Use 128 to 2147483647 bytes, or up to
+200000000 bytes with TLS listeners.
+
+Default:
+
+```yaml
+rsyslog_max_message_size: 0
+```
+
 ### `rsyslog_server`
 
 Type: `str`. Required: `false`.
@@ -585,6 +600,7 @@ rsyslog_loki_timestamp: reported
 
 - `/etc/rsyslog.conf`
 - `/etc/rsyslog.d/00-imjournal.conf`
+- `/etc/rsyslog.d/00-message-size.conf`
 - `/etc/rsyslog.d/01-central.conf`
 - `/etc/rsyslog.d/central-timezones.json`
 - `/etc/rsyslog.d/central-lookup-*.json`
@@ -613,6 +629,13 @@ place.
 
 ## Operational Notes
 
+- Set `rsyslog_max_message_size: 65536` on both sender and receiver to allow
+  messages up to 64 KiB. The limit includes the syslog header and the entire
+  multiline record. An undersized sender can truncate the message before
+  transmission. The setting applies to local logging and forwarding. RELP uses
+  the global maxMessageSize at both ends. The role also sets MaxFrameSize for
+  octet-counted TLS listeners. The default of 0 leaves the native limits
+  unchanged. Resetting it to 0 removes the override.
 - Set `rsyslog_transport: relp` to send RFC 5424 records to one TLS endpoint on
   port 2514 by default. Supply both client PEM files. The sender checks the
   server against rsyslog_permitted_peers and retries outages indefinitely by
@@ -881,6 +904,7 @@ place.
     - role: jomrr.rsyslog
       rsyslog_transport: relp
       rsyslog_server: relay.example.org
+      rsyslog_max_message_size: 65536
       rsyslog_client_cert_file: /etc/rsyslog.d/pki/client.pem
       rsyslog_client_key_file: /etc/rsyslog.d/pki/client.key
       rsyslog_backpressure: true
@@ -901,6 +925,7 @@ place.
     - role: jomrr.rsyslog
       rsyslog_transport: loki
       rsyslog_server: loki.example.org
+      rsyslog_max_message_size: 65536
       rsyslog_loki_timestamp: received
       rsyslog_lookup_tables:
         - name: sites

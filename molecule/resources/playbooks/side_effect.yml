@@ -561,6 +561,7 @@
   vars:
     rsyslog_server: rsyslog-collector.test
     rsyslog_transport: relp
+    rsyslog_max_message_size: 65536
     rsyslog_client_cert_file: /run/rsyslog-client.crt
     rsyslog_client_key_file: /run/rsyslog-client.key
     rsyslog_backpressure: true
@@ -580,8 +581,11 @@
       become: true
       become_user: root
       ansible.builtin.slurp:
-        src: /etc/rsyslog.d/01-central.conf
+        src: "/etc/rsyslog.d/{{ __rsyslog_sender_file }}"
       register: __rsyslog_relp_sender
+      loop: [00-message-size.conf, 01-central.conf]
+      loop_control:
+        loop_var: __rsyslog_sender_file
 
 - name: Exercise Loki forwarding with the modules supplied by configured repositories
   hosts: all
@@ -775,7 +779,10 @@
     - name: Exercise the relay through receiver and Loki outages
       ansible.builtin.import_tasks: ../tasks/relay.yml
       vars:
-        __rsyslog_traceback_file: "{{ playbook_dir | dirname }}/files/tracebacks.txt"
+        rsyslog_max_message_size: 65536
+        __rsyslog_traceback_text: >-
+          {{ lookup('ansible.builtin.file', (playbook_dir | dirname) ~ '/files/tracebacks.txt')
+             ~ ' ' ~ ('0123456789abcdef' * 1024) ~ ' end' }}
         rsyslog_additional_files: []
         rsyslog_loki_timestamp: received
         rsyslog_local_rules: |

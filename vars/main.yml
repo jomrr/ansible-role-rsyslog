@@ -31,6 +31,7 @@ __rsyslog_custom_burst: "{{ rsyslog_imjournal_ratelimit_burst | int != 20000 }}"
 __rsyslog_journal_dropin: >-
   {{ ansible_facts.os_family == 'RedHat'
      and (__rsyslog_custom_interval or __rsyslog_custom_burst or rsyslog_imjournal_persist_state_interval is not none) }}
+__rsyslog_needs_validator: "{{ __rsyslog_forwarding or __rsyslog_journal_dropin or rsyslog_max_message_size | int > 0 }}"
 # A mapping takes precedence over a plain path listed in either inventory variable.
 __rsyslog_file_inputs: >-
   {{ (rsyslog_additional_files | select('mapping') | list)

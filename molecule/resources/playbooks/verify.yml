@@ -29,11 +29,14 @@
       changed_when: false
       failed_when: __rsyslog_local_validation.rc != 0
 
-    - name: Check the managed remote action is absent
+    - name: Check that local defaults leave message size and forwarding unconfigured
       ansible.builtin.wait_for:
-        path: /etc/rsyslog.d/01-central.conf
+        path: "/etc/rsyslog.d/{{ __rsyslog_default_file }}"
         state: absent
         timeout: 3
+      loop: [00-message-size.conf, 01-central.conf]
+      loop_control:
+        loop_var: __rsyslog_default_file
 
     - name: Check the TCP collector has no sender connection
       ansible.builtin.wait_for:

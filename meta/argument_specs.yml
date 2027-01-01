@@ -13,6 +13,14 @@ argument_specs:
         description:
           - Back up managed files before changing their contents, including the Red Hat
             journal input configuration.
+      rsyslog_max_message_size:
+        type: int
+        default: 0
+        description:
+          - Maximum message size in bytes across inputs and outputs, including RELP. Zero
+            leaves the rsyslog default unchanged.
+          - Allow space for the syslog header. Use 128 to 2147483647 bytes, or up to 200000000
+            bytes with TLS listeners.
       rsyslog_server:
         type: str
         description:

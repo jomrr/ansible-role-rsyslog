@@ -1,0 +1,4 @@
+{{ ansible_managed | comment(prefix_count=0, postfix_count=0) }}
+# file: {{ template_destpath }}
+
+global(maxMessageSize="{{ rsyslog_max_message_size | int }}")

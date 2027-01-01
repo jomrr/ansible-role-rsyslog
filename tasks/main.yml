@@ -102,7 +102,21 @@
     group: root
     mode: '0755'
     backup: "{{ rsyslog_backup }}"
-  when: __rsyslog_forwarding or __rsyslog_journal_dropin
+  when: __rsyslog_needs_validator
+
+- name: Set the maximum message size for all inputs and outputs
+  become: true
+  become_user: root
+  ansible.builtin.template:
+    src: message-size.conf.j2
+    dest: /etc/rsyslog.d/00-message-size.conf
+    owner: root
+    group: root
+    mode: '0644'
+    backup: "{{ rsyslog_backup }}"
+    validate: "{{ __rsyslog_validate_config }}"
+  when: rsyslog_max_message_size | int > 0
+  notify: restart rsyslog
 
 - name: Configure checkpoints and rate limits for the distribution's journal input
   become: true
@@ -145,6 +159,8 @@
       needed: "{{ __rsyslog_runtime_cursor_dir }}"
     - path: /etc/rsyslog.d/00-imjournal.conf
       needed: "{{ __rsyslog_journal_dropin }}"
+    - path: /etc/rsyslog.d/00-message-size.conf
+      needed: "{{ rsyslog_max_message_size | int > 0 }}"
     - path: /etc/rsyslog.d/01-central.conf
       needed: "{{ __rsyslog_forwarding }}"
     - path: /etc/rsyslog.d/central-timezones.json
@@ -152,7 +168,7 @@
     - path: /etc/apparmor.d/rsyslog.d/central-forwarding
       needed: "{{ __rsyslog_forwarding }}"
     - path: /usr/local/sbin/rsyslog-validate-snippet
-      needed: "{{ __rsyslog_forwarding or __rsyslog_journal_dropin }}"
+      needed: "{{ __rsyslog_needs_validator }}"
   loop_control:
     loop_var: __rsyslog_file
     label: "{{ __rsyslog_file.path }}"
